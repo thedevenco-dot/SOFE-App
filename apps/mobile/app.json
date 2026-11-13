@@ -5,10 +5,13 @@
     "owner": "saurabh1rathore",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/brand/app-icons/app-icon-1024.png",
     "scheme": "sofe",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
+      "image": "./assets/brand/png-transparent/sofe-lockup-stacked.png",
+      "resizeMode": "contain",
       "backgroundColor": "#061E30"
     },
     "ios": {
@@ -16,7 +19,12 @@
       "bundleIdentifier": "com.sofe.app"
     },
     "android": {
-      "package": "com.sofe.app"
+      "package": "com.sofe.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/brand/app-icons/android-adaptive-foreground-1024.png",
+        "backgroundImage": "./assets/brand/app-icons/android-adaptive-background-1024.png",
+        "backgroundColor": "#061E30"
+      }
     },
     "web": {
       "bundler": "metro",

@@ -1,10 +1,11 @@
 import React, { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../src/theme/theme-context';
 import { typography } from '../src/theme/typography';
 import { useLearnerAuth } from '../src/lib/learner-auth-context';
 import { getOnboardingResumeRoute } from '../src/lib/onboarding-resume';
+import stackedLogoSource from '../assets/brand/png-transparent/sofe-lockup-stacked.png';
 
 export default function SplashScreen() {
   const { colors, palette, spacing } = useTheme();
@@ -33,15 +34,13 @@ export default function SplashScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <Text style={[typography.display, { color: palette.orange, textAlign: 'center' }]}>SOFE</Text>
-      <Text
-        style={[
-          typography.title3,
-          { color: colors.text, marginTop: spacing.sm, textAlign: 'center' },
-        ]}
-      >
-        School of Founder Education
-      </Text>
+      <Image
+        source={stackedLogoSource}
+        style={styles.logoImage}
+        resizeMode="contain"
+        accessibilityRole="image"
+        accessibilityLabel="SOFE - School of Founder Education"
+      />
       <Text
         style={[
           typography.caption,
@@ -59,8 +58,13 @@ export default function SplashScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
     padding: 24,
+  },
+  logoImage: {
+    width: 220,
+    height: 180,
+    marginBottom: 4,
   },
 });

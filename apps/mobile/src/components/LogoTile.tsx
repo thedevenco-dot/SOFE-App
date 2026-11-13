@@ -1,7 +1,6 @@
 import React from 'react';
-import { StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { palette } from '@sofe/shared';
-import { typography } from '../theme/typography';
+import { Image, StyleSheet, View, ViewStyle } from 'react-native';
+import shieldCrestSource from '../../assets/brand/png-transparent/sofe-shield-crest.png';
 
 export interface LogoTileProps {
   size?: number;
@@ -9,13 +8,9 @@ export interface LogoTileProps {
 }
 
 /**
- * Temporary SOFE monogram logo tile built from tokens.
- * Orange rounded square with bold serif "S".
+ * Official SOFE Shield Crest compact branding component.
  */
 export function LogoTile({ size = 28, style }: LogoTileProps) {
-  const borderRadius = Math.round(size * 0.28);
-  const fontSize = Math.round(size * 0.65);
-
   return (
     <View
       style={[
@@ -23,27 +18,17 @@ export function LogoTile({ size = 28, style }: LogoTileProps) {
         {
           width: size,
           height: size,
-          borderRadius,
-          backgroundColor: palette.orange,
         },
         style,
       ]}
       accessibilityRole="image"
-      accessibilityLabel="SOFE Logo"
+      accessibilityLabel="SOFE Shield Logo"
     >
-      <Text
-        style={[
-          typography.title2,
-          styles.text,
-          {
-            fontSize,
-            lineHeight: size,
-            color: palette.navy,
-          },
-        ]}
-      >
-        S
-      </Text>
+      <Image
+        source={shieldCrestSource}
+        style={{ width: size, height: size }}
+        resizeMode="contain"
+      />
     </View>
   );
 }
@@ -52,9 +37,5 @@ const styles = StyleSheet.create({
   tile: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  text: {
-    fontWeight: '800',
-    textAlign: 'center',
   },
 });

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../../src/theme/theme-context';
 import { typography } from '../../src/theme/typography';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { useLearnerAuth } from '../../src/lib/learner-auth-context';
+import stackedLogoSource from '../../assets/brand/png-transparent/sofe-lockup-stacked.png';
 
 export default function SignInScreen() {
   const { colors, palette, spacing } = useTheme();
@@ -62,6 +63,13 @@ export default function SignInScreen() {
     <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.xl }]}>
       {/* Header */}
       <View style={{ marginBottom: spacing.xl }}>
+        <Image
+          source={stackedLogoSource}
+          style={{ width: 140, height: 110, marginBottom: spacing.md }}
+          resizeMode="contain"
+          accessibilityRole="image"
+          accessibilityLabel="SOFE Logo"
+        />
         <Text
           style={[typography.micro, { color: palette.orange, letterSpacing: 2, fontWeight: '700' }]}
         >

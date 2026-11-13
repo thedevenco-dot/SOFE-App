@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { useTheme } from '../../src/theme/theme-context';
 import { typography } from '../../src/theme/typography';
 import { Button } from '../../src/components/Button';
+import { LogoTile } from '../../src/components/LogoTile';
 
 interface Slide {
   id: number;
@@ -58,11 +59,17 @@ export default function WelcomeScreen() {
     <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.xl }]}>
       {/* Top Header with Skip */}
       <View style={styles.topBar}>
-        <Text
-          style={[typography.micro, { color: palette.orange, letterSpacing: 2, fontWeight: '700' }]}
-        >
-          SOFE
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+          <LogoTile size={24} />
+          <Text
+            style={[
+              typography.micro,
+              { color: palette.orange, letterSpacing: 2, fontWeight: '700' },
+            ]}
+          >
+            SOFE
+          </Text>
+        </View>
         <TouchableOpacity
           onPress={handleSkip}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}

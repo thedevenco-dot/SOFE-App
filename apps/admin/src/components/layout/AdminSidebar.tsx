@@ -101,23 +101,13 @@ export function AdminSidebar() {
           gap: '12px',
         }}
       >
-        <div
-          style={{
-            width: '36px',
-            height: '36px',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'var(--color-orange)',
-            color: 'var(--color-navy)',
-            fontWeight: 800,
-            fontSize: '18px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            letterSpacing: '-0.02em',
-          }}
-        >
-          S
-        </div>
+        <img
+          src="/brand/png-on-navy/sofe-shield-crest-on-navy.png"
+          alt="SOFE Shield Crest"
+          width={36}
+          height={36}
+          style={{ objectFit: 'contain', flexShrink: 0 }}
+        />
         <div>
           <div
             style={{

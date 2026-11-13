@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../../src/theme/theme-context';
 import { typography } from '../../src/theme/typography';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { useLearnerAuth } from '../../src/lib/learner-auth-context';
+import shieldCrestSource from '../../assets/brand/png-transparent/sofe-shield-crest.png';
 
 export default function OtpScreen() {
   const { colors, palette, spacing } = useTheme();
@@ -52,6 +53,13 @@ export default function OtpScreen() {
     <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.xl }]}>
       {/* Header */}
       <View style={{ marginBottom: spacing.xl }}>
+        <Image
+          source={shieldCrestSource}
+          style={{ width: 44, height: 44, marginBottom: spacing.md }}
+          resizeMode="contain"
+          accessibilityRole="image"
+          accessibilityLabel="SOFE Shield"
+        />
         <Text
           style={[typography.micro, { color: palette.orange, letterSpacing: 2, fontWeight: '700' }]}
         >

@@ -100,23 +100,13 @@ export default function LoginPage() {
       >
         {/* Brand Header */}
         <div style={{ textAlign: 'center', marginBottom: '28px' }}>
-          <div
-            style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: 'var(--color-orange)',
-              color: 'var(--color-navy)',
-              fontWeight: 800,
-              fontSize: '24px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginBottom: '12px',
-            }}
-          >
-            S
-          </div>
+          <img
+            src="/brand/png-on-navy/sofe-lockup-stacked-on-navy.png"
+            alt="SOFE Admin"
+            width={140}
+            height={110}
+            style={{ objectFit: 'contain', margin: '0 auto 12px', display: 'block' }}
+          />
           <h1
             style={{
               fontSize: '24px',
