@@ -29,6 +29,12 @@ npm-debug.log*
 # Testing
 coverage/
 
+# Firebase & Mobile Credentials
+google-services.json
+*google-services.json
+GoogleService-Info.plist
+*GoogleService-Info.plist
+
 # Misc
 *.tgz
 *.zip

@@ -3,6 +3,7 @@ import { EnrollmentsController } from './enrollments.controller';
 import { LearningCoursesController } from './learning-courses.controller';
 import { LessonsController } from './lessons.controller';
 import { LearningService } from './learning.service';
+import { MediaController } from '../media/media.controller';
 import { UserDocument } from '../database/schemas/user.schema';
 
 describe('Learning Controllers (Task T2.12)', () => {
@@ -98,6 +99,13 @@ describe('Learning Controllers (Task T2.12)', () => {
   });
 
   describe('LessonsController', () => {
+    it('verifies LessonsController is the sole authoritative playback token controller', () => {
+      expect(typeof LessonsController.prototype.getPlaybackToken).toBe('function');
+      expect(
+        (MediaController.prototype as unknown as Record<string, unknown>).getLessonPlaybackToken,
+      ).toBeUndefined();
+    });
+
     it('GET /lessons/:id returns lesson content and progress', async () => {
       mockLearningService.getLesson.mockResolvedValue({ lesson: { id: 'l-1' }, progress: null });
 
@@ -108,12 +116,12 @@ describe('Learning Controllers (Task T2.12)', () => {
 
     it('POST /lessons/:id/playback-token generates signed token', async () => {
       mockLearningService.getPlaybackToken.mockResolvedValue({
-        playbackToken: 'jwt-123',
+        token: 'jwt-123',
         playbackId: 'p-123',
       });
 
       const res = await lessonsController.getPlaybackToken(mockUser, 'l-1');
-      expect(res).toEqual({ data: { playbackToken: 'jwt-123', playbackId: 'p-123' } });
+      expect(res).toEqual({ data: { token: 'jwt-123', playbackId: 'p-123' } });
       expect(mockLearningService.getPlaybackToken).toHaveBeenCalledWith(
         mockUser._id.toString(),
         'l-1',

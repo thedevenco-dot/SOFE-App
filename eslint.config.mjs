@@ -8,7 +8,7 @@ export default tseslint.config(
       '**/.next/**',
       '**/.expo/**',
       '**/node_modules/**',
-      'apps/admin/next-env.d.ts',
+      '**/next-env.d.ts',
     ],
   },
   ...tseslint.configs.recommended,

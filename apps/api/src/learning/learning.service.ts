@@ -13,6 +13,7 @@ import {
   LESSON_PROGRESS_STATUSES,
   LESSON_TYPES,
   type LessonProgressStatus,
+  type PlaybackTokenResponseDto,
 } from '@sofe/shared';
 import {
   Course,
@@ -377,7 +378,7 @@ export class LearningService {
    * POST /lessons/:id/playback-token
    * Access check + signed Mux playback token generation.
    */
-  async getPlaybackToken(userId: string, lessonId: string) {
+  async getPlaybackToken(userId: string, lessonId: string): Promise<PlaybackTokenResponseDto> {
     if (!Types.ObjectId.isValid(lessonId)) {
       throw new NotFoundException({
         code: ERROR_CODES.NOT_FOUND,
@@ -419,10 +420,10 @@ export class LearningService {
       }
     }
 
-    const playbackToken = this.muxService.generatePlaybackToken(playbackId);
+    const token = this.muxService.generatePlaybackToken(playbackId);
 
     return {
-      playbackToken,
+      token,
       playbackId,
     };
   }

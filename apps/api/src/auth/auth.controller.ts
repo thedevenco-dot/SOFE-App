@@ -26,8 +26,9 @@ export class AuthController {
   async session(
     @Headers('authorization') authHeader?: string,
     @Body('token') bodyToken?: string,
+    @Body('idToken') bodyIdToken?: string,
   ): Promise<ApiSuccessEnvelope<SessionResponse>> {
-    let token = bodyToken;
+    let token = bodyToken || bodyIdToken;
     if (!token && authHeader?.startsWith('Bearer ')) {
       token = authHeader.substring(7);
     }

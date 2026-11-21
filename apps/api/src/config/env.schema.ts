@@ -13,6 +13,11 @@ export const envSchema = z.object({
   FIELD_ENCRYPTION_KEY: z.string().default('MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE='),
   ADMIN_JWT_SECRET: z.string().default('dev-admin-jwt-secret-key-32chars-min!'),
 
+  // Firebase Admin
+  FIREBASE_PROJECT_ID: z.string().default('sofe-production'),
+  FIREBASE_CLIENT_EMAIL: z.string().optional().or(z.literal('')),
+  FIREBASE_PRIVATE_KEY: z.string().optional().or(z.literal('')),
+
   // Cloudinary
   CLOUDINARY_CLOUD_NAME: z.string().default('sofe-dev'),
   CLOUDINARY_API_KEY: z.string().default('mock-cloudinary-key'),

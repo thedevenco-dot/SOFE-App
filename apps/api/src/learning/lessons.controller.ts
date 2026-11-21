@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
-import { lessonProgressUpdateSchema } from '@sofe/shared';
+import { lessonProgressUpdateSchema, PlaybackTokenResponseDto } from '@sofe/shared';
 import { Auth, CurrentUser } from '../common/decorators';
 import { UserDocument } from '../database/schemas/user.schema';
 import { LearningService } from './learning.service';
@@ -31,7 +31,10 @@ export class LessonsController {
   @ApiOperation({ summary: 'Generate a signed Mux playback token for a video lesson' })
   @ApiResponse({ status: 200, description: 'Signed playback token' })
   @ApiResponse({ status: 403, description: 'ENROLLMENT_REQUIRED' })
-  async getPlaybackToken(@CurrentUser() user: UserDocument, @Param('id') lessonId: string) {
+  async getPlaybackToken(
+    @CurrentUser() user: UserDocument,
+    @Param('id') lessonId: string,
+  ): Promise<{ data: PlaybackTokenResponseDto }> {
     const data = await this.learningService.getPlaybackToken(user._id.toString(), lessonId);
     return { data };
   }

@@ -20,6 +20,7 @@
     },
     "android": {
       "package": "com.sofe.app",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/brand/app-icons/android-adaptive-foreground-1024.png",
         "backgroundImage": "./assets/brand/app-icons/android-adaptive-background-1024.png",
@@ -30,7 +31,12 @@
       "bundler": "metro",
       "output": "single"
     },
-    "plugins": ["expo-router"],
+    "plugins": [
+      "expo-router",
+      "@react-native-firebase/app",
+      "@react-native-firebase/auth",
+      "@react-native-google-signin/google-signin"
+    ],
     "extra": {
       "router": {
         "origin": false

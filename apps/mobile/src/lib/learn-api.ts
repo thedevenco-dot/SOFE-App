@@ -201,6 +201,19 @@ export interface PaginatedResult<T> {
   };
 }
 
+export interface ApiPlaybackToken {
+  token: string;
+  playbackId: string;
+  /**
+   * Compatibility shim for screen viewers before video screen migration in Step 2.3
+   */
+  data?: {
+    token?: string;
+    playbackToken?: string;
+    playbackId?: string;
+  };
+}
+
 export const learnApi = {
   listCourses: (params?: {
     q?: string;
@@ -240,10 +253,7 @@ export const learnApi = {
       `/lessons/${id}`,
     ),
 
-  getPlaybackToken: (id: string) =>
-    api.get<{ data: { playbackToken: string; playbackId: string } }>(
-      `/lessons/${id}/playback-token`,
-    ),
+  getPlaybackToken: (id: string) => api.post<ApiPlaybackToken>(`/lessons/${id}/playback-token`),
 
   updateLessonProgress: (
     id: string,

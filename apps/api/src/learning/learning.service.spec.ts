@@ -203,7 +203,7 @@ describe('LearningService (Task T2.12)', () => {
       mockLessonModel.findById.mockResolvedValue(mockPreviewLesson);
 
       const result = await service.getPlaybackToken(mockUserId, mockPreviewLesson._id.toString());
-      expect(result.playbackToken).toBe('signed-mux-jwt-token-xyz');
+      expect(result.token).toBe('signed-mux-jwt-token-xyz');
       expect(result.playbackId).toBe('preview-playback-id-456');
       expect(mockMuxService.generatePlaybackToken).toHaveBeenCalledWith('preview-playback-id-456');
     });
@@ -214,9 +214,34 @@ describe('LearningService (Task T2.12)', () => {
       mockEnrollmentModel.findOne.mockResolvedValue({ status: ENROLLMENT_STATUSES.ACTIVE });
 
       const result = await service.getPlaybackToken(mockUserId, mockLessonId.toString());
-      expect(result.playbackToken).toBe('signed-mux-jwt-token-xyz');
+      expect(result.token).toBe('signed-mux-jwt-token-xyz');
       expect(result.playbackId).toBe('test-playback-id-123');
       expect(mockMuxService.generatePlaybackToken).toHaveBeenCalledWith('test-playback-id-123');
+    });
+
+    it('throws NotFoundException for invalid lesson ID', async () => {
+      await expect(service.getPlaybackToken(mockUserId, 'invalid-id')).rejects.toThrow();
+    });
+
+    it('throws BadRequestException if lesson is not a video lesson', async () => {
+      mockLessonModel.findById.mockResolvedValue({
+        _id: mockLessonId,
+        title: 'Reading Lesson',
+        type: LESSON_TYPES.READING,
+      });
+
+      await expect(service.getPlaybackToken(mockUserId, mockLessonId.toString())).rejects.toThrow();
+    });
+
+    it('throws NotFoundException if video lesson has no playbackId configured', async () => {
+      mockLessonModel.findById.mockResolvedValue({
+        _id: mockLessonId,
+        title: 'Video Lesson without asset',
+        type: LESSON_TYPES.VIDEO,
+        video: { mux: {} },
+      });
+
+      await expect(service.getPlaybackToken(mockUserId, mockLessonId.toString())).rejects.toThrow();
     });
   });
 
