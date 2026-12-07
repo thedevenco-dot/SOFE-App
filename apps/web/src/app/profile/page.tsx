@@ -1,27 +1,176 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Award, Bell, LogOut, ArrowRight } from 'lucide-react';
-import { useAuth } from '../../lib/auth-context';
-import { MOCK_LEARNER_USER } from '../../data/mock-data';
+import {
+  AlertCircle,
+  ArrowRight,
+  Award,
+  Bell,
+  LogOut,
+  RefreshCw,
+  Save,
+  User as UserIcon,
+} from 'lucide-react';
+import { AuthGuard } from '../../components/auth/AuthGuard';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { Input } from '../../components/ui/Input';
 import { ProgressBar } from '../../components/ui/ProgressBar';
+import { SkeletonCard } from '../../components/ui/Skeleton';
+import { useToast } from '../../components/ui/Toast';
+import {
+  apiClient,
+  isApiClientError,
+  type ApiEnrollment,
+  type UserStatsResponseDto,
+} from '../../lib/api-client';
+import { useAuth } from '../../lib/auth-context';
 
-export default function ProfilePage() {
-  const { user: authUser, sofeUser, signOut } = useAuth();
-  const mockUser = MOCK_LEARNER_USER;
+function ProfileContent() {
+  const {
+    user: authUser,
+    sofeUser,
+    isAuthenticated,
+    isSuspended,
+    updateSofeUser,
+    signOut,
+  } = useAuth();
+  const { showToast } = useToast();
 
-  const displayName = authUser?.displayName || sofeUser?.name || mockUser.name;
-  const email = authUser?.email || sofeUser?.email || mockUser.email;
-  const phone = authUser?.phoneNumber || sofeUser?.phone || mockUser.phone;
+  // Editable Profile fields backed by PATCH /me
+  const [name, setName] = useState(sofeUser?.name || '');
+  const [headline, setHeadline] = useState(sofeUser?.headline || '');
+  const [location, setLocation] = useState(sofeUser?.location || '');
+  const [bio, setBio] = useState(sofeUser?.bio || '');
+
+  // Notification preferences backed by PATCH /me settings.notifications
+  const [streakReminder, setStreakReminder] = useState(
+    sofeUser?.settings?.notifications?.streakReminder ?? true,
+  );
+  const [newContent, setNewContent] = useState(
+    sofeUser?.settings?.notifications?.newContent ?? true,
+  );
+  const [marketing, setMarketing] = useState(sofeUser?.settings?.notifications?.marketing ?? false);
+
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Real stats & enrollments
+  const [stats, setStats] = useState<UserStatsResponseDto | null>(null);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  const [enrollments, setEnrollments] = useState<ApiEnrollment[]>([]);
+  const [enrollmentsLoading, setEnrollmentsLoading] = useState(true);
+  const [enrollmentsError, setEnrollmentsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!sofeUser) return;
+    setName(sofeUser.name || '');
+    setHeadline(sofeUser.headline || '');
+    setLocation(sofeUser.location || '');
+    setBio(sofeUser.bio || '');
+    setStreakReminder(sofeUser.settings?.notifications?.streakReminder ?? true);
+    setNewContent(sofeUser.settings?.notifications?.newContent ?? true);
+    setMarketing(sofeUser.settings?.notifications?.marketing ?? false);
+  }, [sofeUser]);
+
+  const loadStats = useCallback(async () => {
+    setStatsLoading(true);
+    setStatsError(null);
+    try {
+      const res = await apiClient.getMyStats();
+      setStats(res);
+    } catch (err) {
+      setStatsError(isApiClientError(err) ? err.message : 'Unable to load learning statistics.');
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
+
+  const loadEnrollments = useCallback(async () => {
+    setEnrollmentsLoading(true);
+    setEnrollmentsError(null);
+    try {
+      const res = await apiClient.getEnrollments();
+      setEnrollments(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setEnrollmentsError(isApiClientError(err) ? err.message : 'Unable to load enrolled courses.');
+    } finally {
+      setEnrollmentsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    void Promise.allSettled([loadStats(), loadEnrollments()]);
+  }, [isAuthenticated, loadStats, loadEnrollments]);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSuspended) {
+      setSaveError('Profile editing is disabled while your account is suspended.');
+      return;
+    }
+    const cleanName = name.trim();
+    if (!cleanName) {
+      setSaveError('Name cannot be empty.');
+      return;
+    }
+
+    setSavingProfile(true);
+    setSaveError(null);
+
+    const rawVisibility = sofeUser?.settings?.profileVisibility;
+    const normalizedVisibility: 'public' | 'followers' | 'private' =
+      rawVisibility === 'followers' || rawVisibility === 'private' || rawVisibility === 'public'
+        ? rawVisibility
+        : rawVisibility === 'cohort_only'
+          ? 'followers'
+          : 'public';
+
+    try {
+      const res = await apiClient.updateMe({
+        name: cleanName,
+        ...(headline.trim() ? { headline: headline.trim() } : { headline: '' }),
+        ...(location.trim() ? { location: location.trim() } : { location: '' }),
+        ...(bio.trim() ? { bio: bio.trim() } : { bio: '' }),
+        settings: {
+          reminderTime: sofeUser?.settings?.reminderTime || '09:00',
+          profileVisibility: normalizedVisibility,
+          notifications: {
+            streakReminder,
+            newContent,
+            social: sofeUser?.settings?.notifications?.social ?? true,
+            marketing,
+          },
+        },
+      });
+      updateSofeUser(res.data);
+      showToast({
+        title: 'Profile updated',
+        description: 'Your changes have been saved to your SOFE account.',
+        variant: 'success',
+      });
+    } catch (err) {
+      const msg = isApiClientError(err) ? err.message : 'Unable to save profile updates.';
+      setSaveError(msg);
+      showToast({
+        title: 'Profile update failed',
+        description: msg,
+        variant: 'error',
+      });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const displayName = sofeUser?.name || authUser?.displayName || 'Founder';
+  const email = sofeUser?.email || authUser?.email;
+  const phone = sofeUser?.phone || authUser?.phoneNumber;
   const initial = displayName ? displayName[0].toUpperCase() : 'F';
-
-  const [emailDigest, setEmailDigest] = useState(true);
-  const [streakAlerts, setStreakAlerts] = useState(true);
-  const [newTrackReleases, setNewTrackReleases] = useState(false);
 
   return (
     <div className="container" style={{ paddingTop: '32px', paddingBottom: '80px' }}>
@@ -69,19 +218,27 @@ export default function ProfilePage() {
               >
                 {displayName}
               </h1>
-              <Badge variant="orange" size="sm">
-                Active Founder Cohort
-              </Badge>
-              <Badge variant="emerald" size="sm" dot>
-                Verified
-              </Badge>
+              {sofeUser?.isVerifiedFounder && (
+                <Badge variant="emerald" size="sm" dot>
+                  Verified Founder
+                </Badge>
+              )}
+              {sofeUser?.onboardingCompletedAt && (
+                <Badge variant="orange" size="sm">
+                  Onboarded
+                </Badge>
+              )}
             </div>
-            <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
-              Founder & Chief Executive · Winter 2026 Edition
-            </span>
-            <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
-              {email} {phone ? `· ${phone}` : ''}
-            </span>
+            {(sofeUser?.headline || sofeUser?.location) && (
+              <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
+                {[sofeUser.headline, sofeUser.location].filter(Boolean).join(' · ')}
+              </span>
+            )}
+            {(email || phone) && (
+              <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
+                {[email, phone].filter(Boolean).join(' · ')}
+              </span>
+            )}
           </div>
         </div>
 
@@ -94,7 +251,7 @@ export default function ProfilePage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => signOut()}
+            onClick={() => void signOut()}
             iconLeft={<LogOut size={14} />}
           >
             Sign Out
@@ -102,18 +259,18 @@ export default function ProfilePage() {
         </div>
       </Card>
 
-      {/* Grid: Stats & System Preferences */}
+      {/* Edit Profile & Real Stats */}
       <div
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
           gap: '24px',
           marginBottom: '40px',
+          alignItems: 'start',
         }}
       >
-        {/* Learning Statistics */}
+        {/* Profile Form + Preferences */}
         <Card
-          variant="default"
           style={{
             padding: '24px',
             backgroundColor: 'var(--color-slate-card)',
@@ -121,275 +278,425 @@ export default function ProfilePage() {
             borderRadius: 'var(--radius-xl)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
-            <Award size={18} color="var(--color-gold)" />
-            <h2
-              className="font-heading"
-              style={{ fontSize: '18px', color: 'var(--color-cream)', fontWeight: 700 }}
-            >
-              Academic Standing
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px' }}>
+            <UserIcon size={18} color="var(--color-orange)" />
+            <h2 className="font-heading" style={{ fontSize: '18px', color: 'var(--color-cream)' }}>
+              Profile & Notification Settings
             </h2>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {saveError && (
             <div
+              role="alert"
               style={{
                 display: 'flex',
-                justifyContent: 'space-between',
-                paddingBottom: '10px',
-                borderBottom: '1px solid var(--color-border)',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '10px 12px',
+                marginBottom: '16px',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'rgba(255, 92, 92, 0.14)',
+                border: '1px solid rgba(255, 92, 92, 0.35)',
+                color: '#ff9c9c',
+                fontSize: '12px',
               }}
             >
-              <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
-                Total Verified Study Time
-              </span>
-              <strong style={{ fontSize: '13px', color: 'var(--color-cream)' }}>
-                {mockUser.totalHoursLearned} Hours
-              </strong>
+              <AlertCircle size={14} />
+              <span>{saveError}</span>
+            </div>
+          )}
+
+          <form
+            onSubmit={handleSaveProfile}
+            style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+          >
+            <Input
+              label="Full Name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={100}
+              disabled={isSuspended}
+              required
+            />
+            <Input
+              label="Headline"
+              placeholder="e.g. Founder building enterprise workflows"
+              value={headline}
+              onChange={(e) => setHeadline(e.target.value)}
+              maxLength={160}
+              disabled={isSuspended}
+            />
+            <Input
+              label="Location"
+              placeholder="e.g. Bengaluru, India"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              maxLength={100}
+              disabled={isSuspended}
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-cream)' }}>
+                Bio
+              </label>
+              <textarea
+                rows={3}
+                maxLength={1000}
+                value={bio}
+                disabled={isSuspended}
+                onChange={(e) => setBio(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  backgroundColor: 'var(--color-navy-deep)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-md)',
+                  color: 'var(--color-cream)',
+                  fontSize: '13px',
+                  fontFamily: 'var(--font-body)',
+                }}
+              />
             </div>
 
             <div
               style={{
+                paddingTop: '12px',
+                marginTop: '4px',
+                borderTop: '1px solid var(--color-border)',
                 display: 'flex',
-                justifyContent: 'space-between',
-                paddingBottom: '10px',
-                borderBottom: '1px solid var(--color-border)',
+                flexDirection: 'column',
+                gap: '10px',
               }}
             >
-              <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
-                Daily Practice Streak
-              </span>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-orange)' }}>
-                {mockUser.currentStreakDays} Consecutive Days 🔥
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Bell size={14} color="var(--color-orange)" />
+                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-cream)' }}>
+                  Notifications
+                </span>
+              </div>
+              <label
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: '13px',
+                  color: 'var(--color-cream-muted)',
+                  cursor: 'pointer',
+                }}
+              >
+                <span>Streak Preservation Alerts</span>
+                <input
+                  type="checkbox"
+                  checked={streakReminder}
+                  onChange={(e) => setStreakReminder(e.target.checked)}
+                />
+              </label>
+              <label
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: '13px',
+                  color: 'var(--color-cream-muted)',
+                  cursor: 'pointer',
+                }}
+              >
+                <span>New Courses & Playbooks</span>
+                <input
+                  type="checkbox"
+                  checked={newContent}
+                  onChange={(e) => setNewContent(e.target.checked)}
+                />
+              </label>
+              <label
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: '13px',
+                  color: 'var(--color-cream-muted)',
+                  cursor: 'pointer',
+                }}
+              >
+                <span>Academy Announcements</span>
+                <input
+                  type="checkbox"
+                  checked={marketing}
+                  onChange={(e) => setMarketing(e.target.checked)}
+                />
+              </label>
             </div>
 
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                paddingBottom: '10px',
-                borderBottom: '1px solid var(--color-border)',
-              }}
-            >
-              <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
-                Lessons Completed
-              </span>
-              <strong style={{ fontSize: '13px', color: 'var(--color-cream)' }}>
-                {mockUser.completedLessonsCount} Masterclasses
-              </strong>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                isLoading={savingProfile}
+                disabled={isSuspended}
+                iconLeft={<Save size={14} />}
+              >
+                {isSuspended ? 'Read-Only (Suspended)' : 'Save Changes'}
+              </Button>
             </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
-                Founder Accreditations
-              </span>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-success)' }}>
-                1 Verified Certificate
-              </span>
-            </div>
-          </div>
+          </form>
         </Card>
 
-        {/* Preferences & Notifications */}
-        <Card
-          variant="default"
-          style={{
-            padding: '24px',
-            backgroundColor: 'var(--color-slate-card)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 'var(--radius-xl)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
-            <Bell size={18} color="var(--color-orange)" />
-            <h2
-              className="font-heading"
-              style={{ fontSize: '18px', color: 'var(--color-cream)', fontWeight: 700 }}
+        {/* Real Learning Standing (/me/stats) */}
+        {statsLoading ? (
+          <SkeletonCard lines={4} />
+        ) : statsError || !stats ? (
+          <Card
+            style={{
+              padding: '24px',
+              backgroundColor: 'var(--color-slate-card)',
+              border: '1px solid rgba(255, 92, 92, 0.35)',
+              borderRadius: 'var(--radius-xl)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <AlertCircle size={18} color="var(--color-error)" />
+              <h2
+                className="font-heading"
+                style={{ fontSize: '18px', color: 'var(--color-cream)' }}
+              >
+                Learning Statistics
+              </h2>
+            </div>
+            <p style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
+              {statsError || 'Statistics unavailable.'}
+            </p>
+            <div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                iconLeft={<RefreshCw size={14} />}
+                onClick={() => void loadStats()}
+              >
+                Retry Stats
+              </Button>
+            </div>
+          </Card>
+        ) : (
+          <Card
+            style={{
+              padding: '24px',
+              backgroundColor: 'var(--color-slate-card)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-xl)',
+            }}
+          >
+            <div
+              style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}
             >
-              System Preferences
-            </h2>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h4 style={{ fontSize: '13px', color: 'var(--color-cream)', fontWeight: 600 }}>
-                  Weekly Executive Digest
-                </h4>
-                <p style={{ fontSize: '11px', color: 'var(--color-muted)', marginTop: '2px' }}>
-                  Summary of newly released playbooks and book tear-downs.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEmailDigest(!emailDigest)}
-                style={{
-                  width: '40px',
-                  height: '22px',
-                  borderRadius: '11px',
-                  backgroundColor: emailDigest ? 'var(--color-orange)' : 'var(--color-navy-deep)',
-                  border: '1px solid var(--color-border)',
-                  position: 'relative',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.2s',
-                  flexShrink: 0,
-                }}
+              <Award size={18} color="var(--color-gold)" />
+              <h2
+                className="font-heading"
+                style={{ fontSize: '18px', color: 'var(--color-cream)' }}
               >
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '2px',
-                    left: emailDigest ? '20px' : '2px',
-                    width: '16px',
-                    height: '16px',
-                    borderRadius: '50%',
-                    backgroundColor: emailDigest ? '#031320' : '#ffffff',
-                    transition: 'left 0.2s',
-                  }}
-                />
-              </button>
+                Verified Learning Standing
+              </h2>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h4 style={{ fontSize: '13px', color: 'var(--color-cream)', fontWeight: 600 }}>
-                  Streak Preservation Alerts
-                </h4>
-                <p style={{ fontSize: '11px', color: 'var(--color-muted)', marginTop: '2px' }}>
-                  Gentle notification before your study streak resets.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setStreakAlerts(!streakAlerts)}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div
                 style={{
-                  width: '40px',
-                  height: '22px',
-                  borderRadius: '11px',
-                  backgroundColor: streakAlerts ? 'var(--color-orange)' : 'var(--color-navy-deep)',
-                  border: '1px solid var(--color-border)',
-                  position: 'relative',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.2s',
-                  flexShrink: 0,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  paddingBottom: '10px',
+                  borderBottom: '1px solid var(--color-border)',
                 }}
               >
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '2px',
-                    left: streakAlerts ? '20px' : '2px',
-                    width: '16px',
-                    height: '16px',
-                    borderRadius: '50%',
-                    backgroundColor: streakAlerts ? '#031320' : '#ffffff',
-                    transition: 'left 0.2s',
-                  }}
-                />
-              </button>
-            </div>
+                <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
+                  Study Time Logged
+                </span>
+                <strong style={{ fontSize: '13px', color: 'var(--color-cream)' }}>
+                  {stats.progressRing.hoursWatched} Hours
+                </strong>
+              </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h4 style={{ fontSize: '13px', color: 'var(--color-cream)', fontWeight: 600 }}>
-                  Curriculum Early Access
-                </h4>
-                <p style={{ fontSize: '11px', color: 'var(--color-muted)', marginTop: '2px' }}>
-                  Pilot invitations to new syllabus disciplines before general release.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNewTrackReleases(!newTrackReleases)}
+              <div
                 style={{
-                  width: '40px',
-                  height: '22px',
-                  borderRadius: '11px',
-                  backgroundColor: newTrackReleases
-                    ? 'var(--color-orange)'
-                    : 'var(--color-navy-deep)',
-                  border: '1px solid var(--color-border)',
-                  position: 'relative',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.2s',
-                  flexShrink: 0,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  paddingBottom: '10px',
+                  borderBottom: '1px solid var(--color-border)',
                 }}
               >
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '2px',
-                    left: newTrackReleases ? '20px' : '2px',
-                    width: '16px',
-                    height: '16px',
-                    borderRadius: '50%',
-                    backgroundColor: newTrackReleases ? '#031320' : '#ffffff',
-                    transition: 'left 0.2s',
-                  }}
-                />
-              </button>
+                <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
+                  Daily Practice Streak
+                </span>
+                <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-orange)' }}>
+                  {stats.practiceStats.currentStreak} Days (Best:{' '}
+                  {stats.practiceStats.longestStreak})
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  paddingBottom: '10px',
+                  borderBottom: '1px solid var(--color-border)',
+                }}
+              >
+                <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
+                  Academy Points
+                </span>
+                <strong style={{ fontSize: '13px', color: 'var(--color-cream)' }}>
+                  {stats.practiceStats.totalPoints} pts
+                </strong>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
+                  Achievements Unlocked
+                </span>
+                <strong style={{ fontSize: '13px', color: 'var(--color-gold)' }}>
+                  {stats.achievementsSummary.unlockedCount} / {stats.achievementsSummary.totalCount}
+                </strong>
+              </div>
             </div>
-          </div>
-        </Card>
+          </Card>
+        )}
       </div>
 
-      {/* Enrolled Curriculums Portfolio */}
+      {/* Real Enrolled Courses Portfolio (/enrollments) */}
       <div>
         <div style={{ marginBottom: '20px' }}>
           <span className="eyebrow" style={{ display: 'block', marginBottom: '4px' }}>
             Active Registrations
           </span>
           <h2 className="font-heading" style={{ fontSize: '22px', color: 'var(--color-cream)' }}>
-            Curriculum Portfolio
+            Enrolled Courses
           </h2>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {mockUser.enrolledCourses.map((ec) => (
-            <Card
-              key={ec.courseSlug}
-              variant="interactive"
-              style={{
-                backgroundColor: 'var(--color-slate-card)',
-                padding: '20px 24px',
-                display: 'flex',
-                flexWrap: 'wrap',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '20px',
-                borderRadius: 'var(--radius-xl)',
-              }}
-            >
-              <div
-                style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxWidth: '520px' }}
-              >
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <Badge variant="gold" size="sm">
-                    {ec.category}
-                  </Badge>
-                  <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
-                    Active Enrollment
-                  </span>
-                </div>
-                <h3
-                  className="font-heading"
-                  style={{ fontSize: '18px', color: 'var(--color-cream)', fontWeight: 600 }}
-                >
-                  {ec.courseTitle}
-                </h3>
-                <ProgressBar value={ec.progressPercent} showLabel size="sm" color="orange" />
+        {enrollmentsLoading ? (
+          <SkeletonCard lines={3} />
+        ) : enrollmentsError ? (
+          <Card
+            style={{
+              padding: '22px 24px',
+              backgroundColor: 'var(--color-slate-card)',
+              border: '1px solid rgba(255, 92, 92, 0.35)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '14px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <AlertCircle size={18} color="var(--color-error)" />
+              <div>
+                <p style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-cream)' }}>
+                  Unable to load course enrollments
+                </p>
+                <p style={{ fontSize: '12px', color: 'var(--color-muted)' }}>{enrollmentsError}</p>
               </div>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              iconLeft={<RefreshCw size={14} />}
+              onClick={() => void loadEnrollments()}
+            >
+              Retry
+            </Button>
+          </Card>
+        ) : enrollments.length === 0 ? (
+          <Card
+            style={{
+              padding: '28px 24px',
+              backgroundColor: 'var(--color-slate-card)',
+              border: '1px solid var(--color-border)',
+              textAlign: 'center',
+            }}
+          >
+            <p style={{ fontSize: '14px', color: 'var(--color-cream)', fontWeight: 600 }}>
+              No active enrollments yet
+            </p>
+            <p style={{ fontSize: '12px', color: 'var(--color-muted)', marginTop: '4px' }}>
+              Browse published courses to enroll and build your curriculum portfolio.
+            </p>
+            <Link href="/courses" style={{ display: 'inline-block', marginTop: '14px' }}>
+              <Button variant="primary" size="sm">
+                Browse Courses
+              </Button>
+            </Link>
+          </Card>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {enrollments.map((ec) => {
+              const courseObj = typeof ec.courseId === 'object' ? ec.courseId : null;
+              const slug = courseObj?.slug;
+              const lastLesson =
+                typeof ec.progress?.lastLessonId === 'object'
+                  ? ec.progress.lastLessonId?.id || ec.progress.lastLessonId?._id
+                  : ec.progress?.lastLessonId;
+              const percent = ec.progress?.percent ?? 0;
 
-              <Link href={`/learn/${ec.courseSlug}/${ec.lastLessonId}`}>
-                <Button variant="primary" size="sm" iconRight={<ArrowRight size={14} />}>
-                  Resume in Classroom
-                </Button>
-              </Link>
-            </Card>
-          ))}
-        </div>
+              return (
+                <Card
+                  key={ec.id || ec._id || slug || String(ec.courseId)}
+                  variant="interactive"
+                  style={{
+                    backgroundColor: 'var(--color-slate-card)',
+                    padding: '20px 24px',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '20px',
+                    borderRadius: 'var(--radius-xl)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                      maxWidth: '520px',
+                      flex: '1 1 280px',
+                    }}
+                  >
+                    <Badge variant="gold" size="sm">
+                      {ec.status}
+                    </Badge>
+                    <h3
+                      className="font-heading"
+                      style={{ fontSize: '18px', color: 'var(--color-cream)', fontWeight: 600 }}
+                    >
+                      {courseObj?.title || 'Enrolled Course'}
+                    </h3>
+                    <ProgressBar value={percent} showLabel size="sm" color="orange" />
+                  </div>
+
+                  {slug && (
+                    <Link href={lastLesson ? `/learn/${slug}/${lastLesson}` : `/courses/${slug}`}>
+                      <Button variant="primary" size="sm" iconRight={<ArrowRight size={14} />}>
+                        {lastLesson ? 'Resume in Classroom' : 'Open Course'}
+                      </Button>
+                    </Link>
+                  )}
+                </Card>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+export default function ProfilePage() {
+  return (
+    <Suspense fallback={null}>
+      <AuthGuard>
+        <ProfileContent />
+      </AuthGuard>
+    </Suspense>
   );
 }

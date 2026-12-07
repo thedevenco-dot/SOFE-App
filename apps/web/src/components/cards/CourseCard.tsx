@@ -4,70 +4,67 @@ import React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Play, Clock, BookOpen, ChevronRight } from 'lucide-react';
-import { Course } from '../../data/mock-data';
-import { ApiCourse } from '../../lib/api-client';
+import { ApiCourse, type ApiInstructor } from '../../lib/api-client';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
 
 export interface CourseCardProps {
-  course: Course | ApiCourse;
+  course: ApiCourse;
   showProgress?: boolean;
+  progressPercent?: number;
 }
 
-export function CourseCard({ course, showProgress = false }: CourseCardProps) {
+export function CourseCard({
+  course,
+  showProgress = false,
+  progressPercent: progressPercentProp,
+}: CourseCardProps) {
   const title = course.title;
   const slug = course.slug;
   const subtitle = course.subtitle || '';
-  const level = course.level || 'Foundational';
+  const level = course.level || 'beginner';
 
   // Category name
   let categoryName = 'Strategy';
-  if ('category' in course && typeof course.category === 'string') {
-    categoryName = course.category;
-  } else if ('categoryId' in course && course.categoryId) {
-    if (typeof course.categoryId === 'object' && course.categoryId.name) {
-      categoryName = course.categoryId.name;
-    }
+  if (course.categoryId && typeof course.categoryId === 'object' && course.categoryId.name) {
+    categoryName = course.categoryId.name;
   }
 
-  // Instructor
+  // Instructor (supports populated `instructors` or populated `instructorIds`)
   let instructorName = 'SOFE Faculty';
   let instructorRole = 'Practitioner Lead';
   let instructorAvatar =
     'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&q=80';
 
-  if ('instructor' in course && course.instructor) {
-    instructorName = course.instructor.name;
-    instructorRole = course.instructor.company || course.instructor.role;
-    instructorAvatar = course.instructor.avatar || instructorAvatar;
-  } else if ('instructors' in course && course.instructors && course.instructors.length > 0) {
+  if (course.instructors && course.instructors.length > 0) {
     const inst = course.instructors[0];
     instructorName = inst.name;
     instructorRole = inst.title || 'Course Instructor';
     instructorAvatar = inst.avatarUrl || instructorAvatar;
+  } else if (Array.isArray(course.instructorIds)) {
+    const firstPopulated = course.instructorIds.find(
+      (item): item is ApiInstructor => typeof item === 'object' && item !== null && 'name' in item,
+    );
+    if (firstPopulated) {
+      instructorName = firstPopulated.name;
+      instructorRole = firstPopulated.title || 'Course Instructor';
+      instructorAvatar = firstPopulated.avatarUrl || instructorAvatar;
+    }
   }
 
-  // Duration & Lessons
-  let durationStr = '6 Weeks · 18 Modules';
-  let lessonCount = 18;
-  if ('duration' in course && course.duration) {
-    durationStr = course.duration;
-  } else if ('stats' in course && course.stats) {
-    const mins = course.stats.totalDurationSec ? Math.round(course.stats.totalDurationSec / 60) : 0;
-    lessonCount = course.stats.lessonCount || 0;
-    durationStr = mins > 0 ? `${lessonCount} Lessons · ${mins}m` : `${lessonCount} Lessons`;
-  }
+  // Duration & Lessons (backend uses stats.durationSec & stats.lessonCount)
+  const lessonCount = course.stats?.lessonCount || 0;
+  const mins = course.stats?.durationSec ? Math.round(course.stats.durationSec / 60) : 0;
+  const durationStr = mins > 0 ? `${lessonCount} Lessons · ${mins}m` : `${lessonCount} Lessons`;
 
-  // Thumbnail
+  // Thumbnail (backend uses thumbnailUrl)
   const thumbnail: string =
-    'thumbnail' in course && typeof course.thumbnail === 'string'
-      ? course.thumbnail
-      : 'coverImageUrl' in course && typeof course.coverImageUrl === 'string'
-        ? course.coverImageUrl
-        : 'https://images.unsplash.com/photo-1559136555-9303baea8ebd?auto=format&fit=crop&w=800&q=80';
+    typeof course.thumbnailUrl === 'string' && course.thumbnailUrl
+      ? course.thumbnailUrl
+      : 'https://images.unsplash.com/photo-1559136555-9303baea8ebd?auto=format&fit=crop&w=800&q=80';
 
-  const progressPercent = 'progressPercent' in course ? course.progressPercent : undefined;
+  const progressPercent = progressPercentProp;
 
   return (
     <Card
@@ -85,7 +82,7 @@ export function CourseCard({ course, showProgress = false }: CourseCardProps) {
     >
       {/* 16:9 Thumbnail Header */}
       <Link
-        href={`/courses/${slug}`}
+        href={`/courses/${encodeURIComponent(slug)}`}
         style={{
           position: 'relative',
           display: 'block',
@@ -138,10 +135,7 @@ export function CourseCard({ course, showProgress = false }: CourseCardProps) {
             zIndex: 2,
           }}
         >
-          <Badge
-            variant={level === 'Executive' || level === 'advanced' ? 'gold' : 'slate'}
-            size="sm"
-          >
+          <Badge variant={level === 'advanced' ? 'gold' : 'slate'} size="sm">
             {level}
           </Badge>
         </div>
@@ -209,7 +203,7 @@ export function CourseCard({ course, showProgress = false }: CourseCardProps) {
           </div>
 
           {/* Title */}
-          <Link href={`/courses/${slug}`}>
+          <Link href={`/courses/${encodeURIComponent(slug)}`}>
             <h3
               className="font-heading"
               style={{
@@ -300,7 +294,7 @@ export function CourseCard({ course, showProgress = false }: CourseCardProps) {
               </div>
 
               <Link
-                href={`/courses/${slug}`}
+                href={`/courses/${encodeURIComponent(slug)}`}
                 style={{
                   display: 'flex',
                   alignItems: 'center',

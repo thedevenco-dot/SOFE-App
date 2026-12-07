@@ -69,6 +69,57 @@ export function decodeCursor(cursor?: string): { id: string; createdAt: Date } |
   return null;
 }
 
+function buildSearchRegex(q?: string): RegExp | null {
+  const trimmed = q?.trim();
+  if (!trimmed) return null;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(escaped, 'i');
+}
+
+function buildCursorCondition(
+  dateField: 'createdAt' | 'publishedAt',
+  cursor?: string,
+): Record<string, unknown> | null {
+  const decoded = decodeCursor(cursor);
+  if (!decoded) return null;
+  return {
+    $or: [
+      { [dateField]: { $lt: decoded.createdAt } },
+      {
+        [dateField]: decoded.createdAt,
+        _id: { $lt: new Types.ObjectId(decoded.id) },
+      },
+    ],
+  };
+}
+
+function applyOrGroups(filter: Record<string, unknown>, orGroups: Record<string, unknown>[]): void {
+  if (orGroups.length === 1) {
+    Object.assign(filter, orGroups[0]);
+  } else if (orGroups.length > 1) {
+    filter.$and = orGroups;
+  }
+}
+
+/**
+ * Builds both the paginated query filter (including cursor bounds) and the matching
+ * total count filter (excluding cursor bounds so meta.total stays accurate across pages).
+ */
+function buildQueryAndCountFilters(
+  baseFilter: Record<string, unknown>,
+  baseOrGroups: Record<string, unknown>[],
+  cursorCondition: Record<string, unknown> | null,
+): { findFilter: Record<string, unknown>; countFilter: Record<string, unknown> } {
+  const countFilter: Record<string, unknown> = { ...baseFilter };
+  applyOrGroups(countFilter, baseOrGroups);
+
+  const findFilter: Record<string, unknown> = { ...baseFilter };
+  const findOrGroups = cursorCondition ? [...baseOrGroups, cursorCondition] : baseOrGroups;
+  applyOrGroups(findFilter, findOrGroups);
+
+  return { findFilter, countFilter };
+}
+
 @Injectable()
 export class ContentService {
   constructor(
@@ -103,6 +154,7 @@ export class ContentService {
   ): Promise<CursorPaginationResult<Record<string, unknown>>> {
     const limit = Math.max(1, Math.min(50, Number(query.limit) || 20));
     const filter: Record<string, unknown> = { status: 'published' };
+    const orGroups: Record<string, unknown>[] = [];
 
     if (query.category) {
       if (Types.ObjectId.isValid(query.category)) {
@@ -122,38 +174,34 @@ export class ContentService {
     }
 
     if (query.price === 'free') {
-      filter.$or = [{ 'pricing.isFree': true }, { 'pricing.priceInr': 0 }];
+      filter.priceInr = 0;
     } else if (query.price === 'paid') {
-      filter['pricing.isFree'] = false;
-      filter['pricing.priceInr'] = { $gt: 0 };
+      filter.priceInr = { $gt: 0 };
     }
 
-    if (query.q && query.q.trim()) {
-      const escaped = query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(escaped, 'i');
-      filter.$or = [{ title: regex }, { subtitle: regex }, { tags: regex }];
+    const searchRegex = buildSearchRegex(query.q);
+    if (searchRegex) {
+      orGroups.push({
+        $or: [{ title: searchRegex }, { subtitle: searchRegex }, { tags: searchRegex }],
+      });
     }
 
-    const decoded = decodeCursor(query.cursor);
-    if (decoded) {
-      filter.$or = [
-        { createdAt: { $lt: decoded.createdAt } },
-        {
-          createdAt: decoded.createdAt,
-          _id: { $lt: new Types.ObjectId(decoded.id) },
-        },
-      ];
-    }
+    const cursorCondition = buildCursorCondition('createdAt', query.cursor);
+    const { findFilter, countFilter } = buildQueryAndCountFilters(
+      filter,
+      orGroups,
+      cursorCondition,
+    );
 
     const [items, total] = await Promise.all([
       this.courseModel
-        .find(filter)
+        .find(findFilter)
         .populate('categoryId', 'name slug iconUrl')
-        .populate('instructors', 'name title avatarUrl')
+        .populate('instructorIds', 'name title avatarUrl')
         .sort({ createdAt: -1, _id: -1 })
         .limit(limit + 1)
         .exec(),
-      this.courseModel.countDocuments({ status: 'published' }).exec(),
+      this.courseModel.countDocuments(countFilter).exec(),
     ]);
 
     const hasMore = items.length > limit;
@@ -187,7 +235,7 @@ export class ContentService {
     const course = await this.courseModel
       .findOne({ slug, status: 'published' })
       .populate('categoryId', 'name slug iconUrl')
-      .populate('instructors', 'name title bio avatarUrl links')
+      .populate('instructorIds', 'name title bio avatarUrl links')
       .exec();
 
     if (!course) {
@@ -245,48 +293,46 @@ export class ContentService {
   ): Promise<CursorPaginationResult<Record<string, unknown>>> {
     const limit = Math.max(1, Math.min(50, Number(query.limit) || 20));
     const filter: Record<string, unknown> = { status: 'published' };
+    const orGroups: Record<string, unknown>[] = [];
 
     if (query.topic) {
       if (Types.ObjectId.isValid(query.topic)) {
         const topId = new Types.ObjectId(query.topic);
-        filter.$or = [{ primaryTopicId: topId }, { topicIds: topId }];
+        orGroups.push({ $or: [{ primaryTopicId: topId }, { topicIds: topId }] });
       } else {
         const top = await this.topicModel.findOne({ slug: query.topic }).exec();
         if (top) {
-          filter.$or = [{ primaryTopicId: top._id }, { topicIds: top._id }];
+          orGroups.push({ $or: [{ primaryTopicId: top._id }, { topicIds: top._id }] });
         } else {
           return { data: [], meta: { nextCursor: null, total: 0 } };
         }
       }
     }
 
-    if (query.q && query.q.trim()) {
-      const escaped = query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(escaped, 'i');
-      filter.$or = [{ title: regex }, { excerpt: regex }, { tags: regex }];
+    const searchRegex = buildSearchRegex(query.q);
+    if (searchRegex) {
+      orGroups.push({
+        $or: [{ title: searchRegex }, { excerpt: searchRegex }, { tags: searchRegex }],
+      });
     }
 
-    const decoded = decodeCursor(query.cursor);
-    if (decoded) {
-      filter.$or = [
-        { publishedAt: { $lt: decoded.createdAt } },
-        {
-          publishedAt: decoded.createdAt,
-          _id: { $lt: new Types.ObjectId(decoded.id) },
-        },
-      ];
-    }
+    const cursorCondition = buildCursorCondition('publishedAt', query.cursor);
+    const { findFilter, countFilter } = buildQueryAndCountFilters(
+      filter,
+      orGroups,
+      cursorCondition,
+    );
 
     const [items, total] = await Promise.all([
       this.articleModel
-        .find(filter)
+        .find(findFilter)
         .populate('primaryTopicId', 'name slug')
         .populate('topicIds', 'name slug')
         .populate('authorId', 'name title avatarUrl')
         .sort({ publishedAt: -1, _id: -1 })
         .limit(limit + 1)
         .exec(),
-      this.articleModel.countDocuments({ status: 'published' }).exec(),
+      this.articleModel.countDocuments(countFilter).exec(),
     ]);
 
     const hasMore = items.length > limit;
@@ -412,6 +458,7 @@ export class ContentService {
   async listBooks(query: BookQueryDto): Promise<CursorPaginationResult<Record<string, unknown>>> {
     const limit = Math.max(1, Math.min(50, Number(query.limit) || 20));
     const filter: Record<string, unknown> = { status: 'published' };
+    const orGroups: Record<string, unknown>[] = [];
 
     if (query.category) {
       if (Types.ObjectId.isValid(query.category)) {
@@ -436,31 +483,28 @@ export class ContentService {
       filter.isFree = false;
     }
 
-    if (query.q && query.q.trim()) {
-      const escaped = query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(escaped, 'i');
-      filter.$or = [{ title: regex }, { author: regex }, { tags: regex }];
+    const searchRegex = buildSearchRegex(query.q);
+    if (searchRegex) {
+      orGroups.push({
+        $or: [{ title: searchRegex }, { author: searchRegex }, { tags: searchRegex }],
+      });
     }
 
-    const decoded = decodeCursor(query.cursor);
-    if (decoded) {
-      filter.$or = [
-        { publishedAt: { $lt: decoded.createdAt } },
-        {
-          publishedAt: decoded.createdAt,
-          _id: { $lt: new Types.ObjectId(decoded.id) },
-        },
-      ];
-    }
+    const cursorCondition = buildCursorCondition('publishedAt', query.cursor);
+    const { findFilter, countFilter } = buildQueryAndCountFilters(
+      filter,
+      orGroups,
+      cursorCondition,
+    );
 
     const [items, total] = await Promise.all([
       this.bookModel
-        .find(filter)
+        .find(findFilter)
         .populate('categoryId', 'name slug')
         .sort({ publishedAt: -1, _id: -1 })
         .limit(limit + 1)
         .exec(),
-      this.bookModel.countDocuments({ status: 'published' }).exec(),
+      this.bookModel.countDocuments(countFilter).exec(),
     ]);
 
     const hasMore = items.length > limit;
@@ -511,6 +555,7 @@ export class ContentService {
   async listVideos(query: VideoQueryDto): Promise<CursorPaginationResult<Record<string, unknown>>> {
     const limit = Math.max(1, Math.min(50, Number(query.limit) || 20));
     const filter: Record<string, unknown> = { status: 'published' };
+    const orGroups: Record<string, unknown>[] = [];
 
     if (query.topic) {
       if (Types.ObjectId.isValid(query.topic)) {
@@ -531,31 +576,28 @@ export class ContentService {
       filter.isFree = false;
     }
 
-    if (query.q && query.q.trim()) {
-      const escaped = query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(escaped, 'i');
-      filter.$or = [{ title: regex }, { description: regex }];
+    const searchRegex = buildSearchRegex(query.q);
+    if (searchRegex) {
+      orGroups.push({
+        $or: [{ title: searchRegex }, { description: searchRegex }],
+      });
     }
 
-    const decoded = decodeCursor(query.cursor);
-    if (decoded) {
-      filter.$or = [
-        { publishedAt: { $lt: decoded.createdAt } },
-        {
-          publishedAt: decoded.createdAt,
-          _id: { $lt: new Types.ObjectId(decoded.id) },
-        },
-      ];
-    }
+    const cursorCondition = buildCursorCondition('publishedAt', query.cursor);
+    const { findFilter, countFilter } = buildQueryAndCountFilters(
+      filter,
+      orGroups,
+      cursorCondition,
+    );
 
     const [items, total] = await Promise.all([
       this.videoModel
-        .find(filter)
+        .find(findFilter)
         .populate('topicIds', 'name slug')
         .sort({ publishedAt: -1, _id: -1 })
         .limit(limit + 1)
         .exec(),
-      this.videoModel.countDocuments({ status: 'published' }).exec(),
+      this.videoModel.countDocuments(countFilter).exec(),
     ]);
 
     const hasMore = items.length > limit;
@@ -643,6 +685,7 @@ export class ContentService {
           $or: [{ title: regex }, { subtitle: regex }, { tags: regex }],
         })
         .populate('categoryId', 'name slug')
+        .populate('instructorIds', 'name title avatarUrl')
         .sort({ createdAt: -1 })
         .limit(limit)
         .exec();

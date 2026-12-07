@@ -10,6 +10,7 @@ import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { ApiStateView } from '../../../components/ui/ApiStateView';
+import { SafeHtml } from '../../../components/ui/SafeHtml';
 
 export default function ArticleDetailPage() {
   const params = useParams();
@@ -263,24 +264,44 @@ export default function ArticleDetailPage() {
           )}
         </header>
 
-        {/* Article Body */}
+        {/* Cover Image (Backend coverUrl) */}
+        {article.coverUrl && /^https?:\/\//i.test(article.coverUrl) && (
+          <div
+            style={{
+              marginBottom: '36px',
+              borderRadius: 'var(--radius-xl)',
+              overflow: 'hidden',
+              border: '1px solid var(--color-border-raised)',
+              backgroundColor: 'var(--color-slate-card)',
+              aspectRatio: '16 / 9',
+              position: 'relative',
+            }}
+          >
+            <img
+              src={article.coverUrl}
+              alt={article.coverAlt || article.title}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                display: 'block',
+              }}
+            />
+          </div>
+        )}
+
+        {/* Article Body (Sanitized bodyHtml) */}
         <div
           style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '24px',
-            fontSize: '16px',
-            color: 'var(--color-cream)',
-            lineHeight: 1.8,
             borderBottom: '1px solid var(--color-border)',
             paddingBottom: '48px',
           }}
         >
-          {article.body ? (
-            <div style={{ whiteSpace: 'pre-wrap' }}>{article.body}</div>
+          {article.bodyHtml ? (
+            <SafeHtml html={article.bodyHtml} />
           ) : (
-            <p style={{ color: 'var(--color-muted)' }}>
-              {article.excerpt || 'Full text will be synced from editorial archives.'}
+            <p style={{ color: 'var(--color-muted)', fontSize: '16px', lineHeight: 1.8 }}>
+              {article.excerpt || 'Full article content is not available.'}
             </p>
           )}
         </div>

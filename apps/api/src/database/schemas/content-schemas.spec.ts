@@ -83,6 +83,14 @@ describe('Content Database Schemas (Task 2.2)', () => {
       expect(paths['modules']).toBeDefined();
       expect(paths['stats']).toBeDefined();
 
+      const instructorPath = CourseSchema.path('instructorIds') as unknown as {
+        instance: string;
+        caster?: { instance?: string; options?: { ref?: string } };
+      };
+      expect(instructorPath.instance).toBe('Array');
+      expect(instructorPath.caster?.instance).toBe('ObjectId');
+      expect(instructorPath.caster?.options?.ref).toBe('Instructor');
+
       const indexKeys = CourseSchema.indexes().map((idx) => idx[0]);
       expect(indexKeys.some((k) => k['slug'] === 1)).toBe(true);
       expect(indexKeys.some((k) => k['status'] === 1 && k['publishedAt'] === -1)).toBe(true);

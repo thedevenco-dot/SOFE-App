@@ -1,7 +1,9 @@
+import * as crypto from 'node:crypto';
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as admin from 'firebase-admin';
 import { ERROR_CODES } from '@sofe/shared';
+import { isProductionRuntime } from '../../config/runtime-env';
 
 export interface DecodedLearnerToken {
   uid: string;
@@ -13,27 +15,59 @@ export interface DecodedLearnerToken {
 @Injectable()
 export class FirebaseService {
   private readonly logger = new Logger(FirebaseService.name);
+  private firebaseApp: admin.app.App | null = null;
   private initialized = false;
+  private readonly isProduction: boolean;
 
   constructor(private readonly configService: ConfigService) {
-    const projectId = this.configService.get<string>('FIREBASE_PROJECT_ID', 'sofe-production');
-    const clientEmail = this.configService.get<string>('FIREBASE_CLIENT_EMAIL');
-    const privateKey = this.configService.get<string>('FIREBASE_PRIVATE_KEY');
+    this.isProduction = isProductionRuntime(this.configService);
 
-    if (admin.apps.length > 0) {
+    const projectId = this.configService.get<string>(
+      'FIREBASE_PROJECT_ID',
+      this.isProduction ? '' : 'sofe-production',
+    );
+    const clientEmail = this.configService.get<string>('FIREBASE_CLIENT_EMAIL');
+    const rawPrivateKey = this.configService.get<string>('FIREBASE_PRIVATE_KEY');
+    const normalizedPrivateKey = rawPrivateKey ? rawPrivateKey.replace(/\\n/g, '\n').trim() : '';
+
+    const hasServiceAccountCert = Boolean(
+      projectId &&
+      clientEmail &&
+      normalizedPrivateKey &&
+      !normalizedPrivateKey.includes('...') &&
+      normalizedPrivateKey.includes('-----BEGIN') &&
+      normalizedPrivateKey.includes('PRIVATE KEY-----'),
+    );
+
+    if (this.isProduction) {
+      if (!hasServiceAccountCert) {
+        throw new Error(
+          'Firebase Admin service account credentials (FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY) are required in production.',
+        );
+      }
+
+      const appName = this.buildAppName('prod', projectId, clientEmail!, normalizedPrivateKey);
+      this.firebaseApp = this.getOrInitApp(appName, {
+        credential: admin.credential.cert({
+          projectId,
+          clientEmail: clientEmail!,
+          privateKey: normalizedPrivateKey,
+        }),
+      });
       this.initialized = true;
-      this.logger.log('Firebase Admin already initialized.');
+      this.logger.log('Firebase Admin initialized with production service account certificate.');
       return;
     }
 
-    // 1. Full service account credential initialization if valid private key is present
-    if (projectId && clientEmail && privateKey && !privateKey.includes('...')) {
+    // Non-production: full service account credential initialization if valid private key is present
+    if (hasServiceAccountCert) {
       try {
-        admin.initializeApp({
+        const appName = this.buildAppName('dev', projectId, clientEmail!, normalizedPrivateKey);
+        this.firebaseApp = this.getOrInitApp(appName, {
           credential: admin.credential.cert({
             projectId,
-            clientEmail,
-            privateKey: privateKey.replace(/\\n/g, '\n'),
+            clientEmail: clientEmail!,
+            privateKey: normalizedPrivateKey,
           }),
         });
         this.initialized = true;
@@ -46,10 +80,11 @@ export class FirebaseService {
       }
     }
 
-    // 2. Project ID initialization (allows public key verification of Firebase ID tokens)
+    // Non-production project ID initialization
     if (projectId) {
       try {
-        admin.initializeApp({ projectId });
+        const appName = this.buildAppName('dev-project', projectId, '', '');
+        this.firebaseApp = this.getOrInitApp(appName, { projectId });
         this.initialized = true;
         this.logger.log(`Firebase Admin initialized with project ID: ${projectId}`);
       } catch (err) {
@@ -64,6 +99,28 @@ export class FirebaseService {
     }
   }
 
+  private buildAppName(
+    scope: string,
+    projectId: string,
+    clientEmail: string,
+    privateKey: string,
+  ): string {
+    const fingerprint = crypto
+      .createHash('sha256')
+      .update(`${scope}:${projectId}:${clientEmail}:${privateKey}`)
+      .digest('hex')
+      .slice(0, 12);
+    return `sofe-${scope}-${fingerprint}`;
+  }
+
+  private getOrInitApp(name: string, options: admin.AppOptions): admin.app.App {
+    const existing = admin.apps.find((app) => app?.name === name);
+    if (existing) {
+      return existing;
+    }
+    return admin.initializeApp(options, name);
+  }
+
   async verifyIdToken(token: string): Promise<DecodedLearnerToken> {
     if (!token || typeof token !== 'string') {
       throw new UnauthorizedException({
@@ -72,8 +129,11 @@ export class FirebaseService {
       });
     }
 
-    // Support mock tokens for unit/e2e tests and offline local development
-    if (token.startsWith('mock-token-') || token.startsWith('test-token-')) {
+    // Mock/test tokens are strictly restricted to non-production environments
+    if (
+      !this.isProduction &&
+      (token.startsWith('mock-token-') || token.startsWith('test-token-'))
+    ) {
       const parts = token.split('-');
       const uid = parts.slice(2).join('-') || 'test-learner-123';
       return {
@@ -83,10 +143,10 @@ export class FirebaseService {
       };
     }
 
-    // Try cryptographic verification via Firebase Admin
-    if (this.initialized) {
+    // Cryptographic verification via Firebase Admin SDK
+    if (this.initialized && this.firebaseApp) {
       try {
-        const decoded = await admin.auth().verifyIdToken(token);
+        const decoded = await this.firebaseApp.auth().verifyIdToken(token);
         return {
           uid: decoded.uid,
           email: decoded.email,
@@ -98,12 +158,8 @@ export class FirebaseService {
       }
     }
 
-    // In development mode, accept well-formed client tokens by safely parsing JWT payload
-    const isDev =
-      this.configService.get<string>('NODE_ENV') !== 'production' ||
-      this.configService.get<string>('APP_ENV') === 'dev';
-
-    if (isDev) {
+    // Unsigned JWT payload decoding is strictly restricted to non-production environments
+    if (!this.isProduction) {
       try {
         const parts = token.split('.');
         if (parts.length === 3) {

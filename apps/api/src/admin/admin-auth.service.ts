@@ -1,4 +1,5 @@
-import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import {
@@ -12,6 +13,7 @@ import { AdminUser, AdminUserDocument } from '../database/schemas/admin-user.sch
 import { CryptoService } from '../common/crypto/crypto.service';
 import { TotpService } from '../common/crypto/totp.service';
 import { FirebaseService } from '../auth/firebase/firebase.service';
+import { isProductionRuntime } from '../config/runtime-env';
 
 export interface AdminLoginResponse {
   requires2fa?: boolean;
@@ -39,6 +41,7 @@ export class AdminAuthService {
     private readonly cryptoService: CryptoService,
     private readonly totpService: TotpService,
     private readonly firebaseService: FirebaseService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   /**
@@ -67,8 +70,8 @@ export class AdminAuthService {
     let firebaseUid: string;
     let email: string | undefined;
 
-    // Support mock dev/test token: test-admin:<email-or-uid>
-    if (process.env.NODE_ENV !== 'production' && firebaseToken.startsWith('test-admin:')) {
+    // Support mock dev/test token ONLY outside production runtime: test-admin:<email-or-uid>
+    if (!isProductionRuntime(this.configService) && firebaseToken.startsWith('test-admin:')) {
       const identifier = firebaseToken.split(':')[1];
       if (identifier.includes('@')) {
         email = identifier;

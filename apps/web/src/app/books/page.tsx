@@ -8,6 +8,7 @@ import { BookCard } from '../../components/cards/BookCard';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { ApiStateView } from '../../components/ui/ApiStateView';
+import { SafeHtml } from '../../components/ui/SafeHtml';
 
 export default function BooksPage() {
   const [books, setBooks] = useState<ApiBook[]>([]);
@@ -250,7 +251,7 @@ export default function BooksPage() {
             >
               <div>
                 <Badge variant="gold" size="sm">
-                  Distilled Brief
+                  {selectedBook.format === 'pdf' ? 'Full PDF Edition' : 'Executive Summary'}
                 </Badge>
                 <h2
                   className="font-heading"
@@ -281,11 +282,96 @@ export default function BooksPage() {
               </button>
             </div>
 
-            <p style={{ fontSize: '14px', color: 'var(--color-cream)', lineHeight: 1.65 }}>
-              {selectedBook.summary || selectedBook.description || 'No summary text published.'}
-            </p>
+            {selectedBook.summaryJson?.coreHypothesis && (
+              <div
+                style={{
+                  padding: '16px',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--color-slate-card)',
+                  border: '1px solid var(--color-border)',
+                }}
+              >
+                <span
+                  style={{
+                    display: 'block',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                    color: 'var(--color-gold)',
+                    marginBottom: '6px',
+                  }}
+                >
+                  Core Thesis
+                </span>
+                <p style={{ fontSize: '14px', color: 'var(--color-cream)', lineHeight: 1.6 }}>
+                  {selectedBook.summaryJson.coreHypothesis}
+                </p>
+              </div>
+            )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '8px' }}>
+            {Array.isArray(selectedBook.summaryJson?.keyTakeaways) &&
+              selectedBook.summaryJson.keyTakeaways.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      letterSpacing: '0.08em',
+                      textTransform: 'uppercase',
+                      color: 'var(--color-orange)',
+                    }}
+                  >
+                    Key Takeaways
+                  </span>
+                  <ul
+                    style={{
+                      paddingLeft: '20px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                      fontSize: '14px',
+                      color: 'var(--color-cream-muted)',
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    {selectedBook.summaryJson.keyTakeaways.map((takeaway, idx) => (
+                      <li key={idx}>{takeaway}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+            {selectedBook.descriptionHtml && (
+              <SafeHtml
+                html={selectedBook.descriptionHtml}
+                style={{ fontSize: '14px', color: 'var(--color-cream)', lineHeight: 1.65 }}
+              />
+            )}
+
+            {!selectedBook.summaryJson?.coreHypothesis &&
+              !selectedBook.summaryJson?.keyTakeaways?.length &&
+              !selectedBook.descriptionHtml && (
+                <p style={{ fontSize: '14px', color: 'var(--color-muted)', lineHeight: 1.65 }}>
+                  No summary text published yet.
+                </p>
+              )}
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: '10px',
+                paddingTop: '8px',
+              }}
+            >
+              {selectedBook.fileUrl && /^https?:\/\//i.test(selectedBook.fileUrl) && (
+                <a href={selectedBook.fileUrl} target="_blank" rel="noopener noreferrer">
+                  <Button variant="primary" size="sm">
+                    Open Resource
+                  </Button>
+                </a>
+              )}
               <Button variant="secondary" size="sm" onClick={() => setSelectedBook(null)}>
                 Close Summary
               </Button>

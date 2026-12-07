@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
@@ -22,7 +28,7 @@ import {
   DailyPlan,
   DailyPlanDocument,
 } from '../database/schemas';
-import { getDateKeyInTimezone } from '../home/home.service';
+import { getDateKeyInTimezone } from '../common/utils/timezone.util';
 import { PointsService } from '../points/points.service';
 import { StreakService } from '../points/streak.service';
 
@@ -67,6 +73,20 @@ export class QuizService {
       });
     }
 
+    if (quiz.lessonId || quiz.kind === QUIZ_KINDS.LESSON_QUIZ) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.ENROLLMENT_REQUIRED,
+        message: 'Lesson quizzes must be accessed via the enrolled lesson endpoint',
+      });
+    }
+
+    return this.toPublicQuizDto(quiz);
+  }
+
+  /**
+   * Sanitizes a Quiz document into PublicQuizDto (never exposing correct answers or explanations).
+   */
+  toPublicQuizDto(quiz: QuizDocument): PublicQuizDto {
     return {
       id: quiz._id.toString(),
       title: quiz.title,
@@ -83,6 +103,77 @@ export class QuizService {
         })),
       })),
     };
+  }
+
+  /**
+   * Validates submitted answers strictly against a Quiz's questions and option IDs.
+   */
+  private validateStrictAnswers(
+    quiz: QuizDocument,
+    submittedAnswers: SubmitQuizAttemptDto['answers'],
+  ): void {
+    if (!quiz.questions || quiz.questions.length === 0) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_FAILED,
+        message: 'Quiz has no questions configured',
+      });
+    }
+
+    if (!Array.isArray(submittedAnswers) || submittedAnswers.length === 0) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_FAILED,
+        message: 'At least one quiz answer must be submitted',
+      });
+    }
+
+    const questionMap = new Map(quiz.questions.map((q) => [q.id, q]));
+    const seenQuestions = new Set<string>();
+
+    for (const answer of submittedAnswers) {
+      if (seenQuestions.has(answer.questionId)) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_FAILED,
+          message: `Duplicate answer submitted for question "${answer.questionId}"`,
+        });
+      }
+      seenQuestions.add(answer.questionId);
+
+      const question = questionMap.get(answer.questionId);
+      if (!question) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_FAILED,
+          message: `Unknown questionId "${answer.questionId}" for this quiz`,
+        });
+      }
+
+      const validOptionIds = new Set(question.options.map((o) => o.id));
+      const seenOptions = new Set<string>();
+      for (const optId of answer.selectedOptionIds) {
+        if (seenOptions.has(optId)) {
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_FAILED,
+            message: `Duplicate option "${optId}" for question "${answer.questionId}"`,
+          });
+        }
+        seenOptions.add(optId);
+        if (!validOptionIds.has(optId)) {
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_FAILED,
+            message: `Invalid option "${optId}" for question "${answer.questionId}"`,
+          });
+        }
+      }
+
+      if (
+        (question.type === QUESTION_TYPES.SINGLE || question.type === QUESTION_TYPES.TRUE_FALSE) &&
+        answer.selectedOptionIds.length !== 1
+      ) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_FAILED,
+          message: `Question "${answer.questionId}" requires exactly one selected option`,
+        });
+      }
+    }
   }
 
   /**
@@ -104,11 +195,36 @@ export class QuizService {
     }
 
     const quiz = await this.quizModel.findById(quizId);
-    if (!quiz) {
+    if (!quiz || (quiz.status && quiz.status !== QUIZ_STATUSES.PUBLISHED)) {
       throw new NotFoundException({
         code: ERROR_CODES.NOT_FOUND,
         message: 'Quiz not found',
       });
+    }
+
+    if (quiz.lessonId || quiz.kind === QUIZ_KINDS.LESSON_QUIZ) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.ENROLLMENT_REQUIRED,
+        message: 'Lesson quizzes must be submitted via /lessons/:id/quiz/submit',
+      });
+    }
+
+    return this.evaluateAndPersistAttempt(userId, quiz, dto, tz);
+  }
+
+  /**
+   * Evaluates quiz answers server-side, persists a PracticeAttempt, awards points on pass,
+   * and returns graded results with permitted explanations.
+   */
+  async evaluateAndPersistAttempt(
+    userId: string,
+    quiz: QuizDocument,
+    dto: SubmitQuizAttemptDto,
+    tz?: string,
+    options?: { strictAnswers?: boolean },
+  ): Promise<QuizAttemptResultDto> {
+    if (options?.strictAnswers) {
+      this.validateStrictAnswers(quiz, dto.answers);
     }
 
     const submittedAnswers = dto.answers || [];
@@ -151,9 +267,21 @@ export class QuizService {
     const correctQuestions = questionsResult.filter((r) => r.isCorrect).length;
     const score = totalQuestions > 0 ? Math.round((correctQuestions / totalQuestions) * 100) : 0;
     const passed = score >= (quiz.passingScorePercent ?? 80);
-    const pointsAwarded = passed ? 50 : 0;
 
     const uId = new Types.ObjectId(userId);
+    const { dateKey } = getDateKeyInTimezone(tz);
+
+    const priorPass =
+      passed && typeof this.practiceAttemptModel.findOne === 'function'
+        ? await this.practiceAttemptModel.findOne({
+            userId: uId,
+            quizId: quiz._id,
+            passed: true,
+          })
+        : null;
+
+    let pointsAwarded = passed && !priorPass ? 50 : 0;
+
     const attempt = await this.practiceAttemptModel.create({
       userId: uId,
       quizId: quiz._id,
@@ -168,25 +296,33 @@ export class QuizService {
     });
 
     const attemptId = attempt._id.toString();
-    const { dateKey } = getDateKeyInTimezone(tz);
 
-    // If passed, award points idempotently and record streak activity
+    // If passed, award points idempotently (once per lesson quiz; once per day for quick quiz) and record streak activity
     if (passed) {
-      if (this.pointsService) {
-        await this.pointsService
+      if (this.pointsService && pointsAwarded > 0) {
+        const rewardIdempotencyKey =
+          quiz.kind === QUIZ_KINDS.QUICK_QUIZ
+            ? `quiz_pass:${userId}:${quiz._id.toString()}:${dateKey}`
+            : `quiz_pass:${userId}:${quiz._id.toString()}`;
+
+        const awardResult = await this.pointsService
           .awardPoints({
             userId,
             amount: pointsAwarded,
             reason: POINTS_LEDGER_REASONS.QUIZ,
-            idempotencyKey: `quiz_attempt:${attemptId}`,
+            idempotencyKey: rewardIdempotencyKey,
             note: `Completed quiz: ${quiz.title}`,
           })
           .catch(() => null);
+
+        if (awardResult?.alreadyProcessed) {
+          pointsAwarded = 0;
+        }
       }
 
       if (this.streakService) {
         await this.streakService
-          .recordActivity(userId, tz || 'UTC', undefined, 1, pointsAwarded)
+          .recordActivity(userId, dateKey, tz || 'UTC', 1, pointsAwarded)
           .catch(() => null);
       }
     }

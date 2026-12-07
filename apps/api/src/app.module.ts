@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { AppConfigModule } from './config/config.module';
 import { DatabaseModule } from './database/database.module';
 import { CryptoModule } from './common/crypto/crypto.module';
@@ -27,10 +28,13 @@ import { MediaModule } from './media/media.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { UserRateLimitInterceptor } from './common/interceptors/user-rate-limit.interceptor';
+import { TargetedThrottlerGuard } from './common/guards/targeted-throttler.guard';
 
 @Module({
   imports: [
     AppConfigModule,
+    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 30 }]),
     DatabaseModule,
     CryptoModule,
     AuthModule,
@@ -43,8 +47,10 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
     AdminBooksModule,
     AdminVideosModule,
     AdminPracticeModule,
-    ContentModule,
+    // Register LearningModule before ContentModule so static /courses/continue
+    // matches before ContentModule's parameterized /courses/:slug route.
     LearningModule,
+    ContentModule,
     HomeModule,
     PointsModule,
     PracticeModule,
@@ -57,6 +63,14 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
     WebhooksModule,
   ],
   providers: [
+    {
+      provide: APP_GUARD,
+      useClass: TargetedThrottlerGuard,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: UserRateLimitInterceptor,
+    },
     {
       provide: APP_FILTER,
       useClass: AllExceptionsFilter,

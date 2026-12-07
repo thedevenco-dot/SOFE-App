@@ -398,10 +398,16 @@ export function MarketingFooter() {
               reserved.
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
-              <span style={{ color: 'var(--color-muted-dim)' }}>Strict Honor Code</span>
-              <span style={{ color: 'var(--color-muted-dim)' }}>Privacy Policy</span>
-              <span style={{ color: 'var(--color-muted-dim)' }}>Terms of Service</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexWrap: 'wrap' }}>
+              <Link href="/privacy" style={{ color: 'var(--color-muted-dim)' }}>
+                Privacy Policy
+              </Link>
+              <Link href="/terms" style={{ color: 'var(--color-muted-dim)' }}>
+                Terms of Service
+              </Link>
+              <Link href="/contact" style={{ color: 'var(--color-muted-dim)' }}>
+                Contact
+              </Link>
             </div>
           </div>
         </div>

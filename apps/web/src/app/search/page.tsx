@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Search, X, Compass, FileText, Library, Sparkles } from 'lucide-react';
+import { Search, X, Compass, FileText, Library, Sparkles, Play } from 'lucide-react';
 import { apiClient, ApiSearchResults, ApiClientError } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
 import { Tabs, TabItem } from '../../components/ui/Tabs';
@@ -18,6 +18,7 @@ const SEARCH_TABS: TabItem[] = [
   { id: 'course', label: 'Courses' },
   { id: 'article', label: 'Playbooks' },
   { id: 'book', label: 'Books' },
+  { id: 'video', label: 'Videos' },
 ];
 
 function SearchContent() {
@@ -297,6 +298,74 @@ function SearchContent() {
               >
                 {results.books.map((book) => (
                   <BookCard key={book.id || book.slug} book={book} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Videos Results */}
+          {results?.videos && results.videos.length > 0 && (
+            <div>
+              <div
+                style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}
+              >
+                <Play size={18} color="var(--color-info)" />
+                <h2
+                  className="font-heading"
+                  style={{ fontSize: '20px', color: 'var(--color-cream)' }}
+                >
+                  Masterclass Videos ({results.videos.length})
+                </h2>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                  gap: '24px',
+                }}
+              >
+                {results.videos.map((video) => (
+                  <Card
+                    key={video.id || video.slug}
+                    variant="interactive"
+                    style={{
+                      padding: '20px',
+                      backgroundColor: 'var(--color-slate-card)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--radius-xl)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Badge variant="slate" size="sm">
+                        Video Session
+                      </Badge>
+                      {typeof video.durationSec === 'number' && video.durationSec > 0 && (
+                        <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
+                          {Math.round(video.durationSec / 60)}m
+                        </span>
+                      )}
+                    </div>
+                    <h3
+                      className="font-heading"
+                      style={{ fontSize: '17px', fontWeight: 700, color: 'var(--color-cream)' }}
+                    >
+                      {video.title}
+                    </h3>
+                    {video.description && (
+                      <p style={{ fontSize: '13px', color: 'var(--color-muted)', lineHeight: 1.5 }}>
+                        {video.description}
+                      </p>
+                    )}
+                  </Card>
                 ))}
               </div>
             </div>

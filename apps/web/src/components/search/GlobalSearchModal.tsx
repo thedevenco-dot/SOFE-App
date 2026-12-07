@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Search, X, BookOpen, FileText, Library, ChevronRight, Sparkles } from 'lucide-react';
+import { Search, X, BookOpen, FileText, Library, ChevronRight, Sparkles, Play } from 'lucide-react';
 import { apiClient, ApiSearchResults } from '../../lib/api-client';
 
 export interface GlobalSearchModalProps {
@@ -69,7 +69,8 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
     results &&
     ((results.courses && results.courses.length > 0) ||
       (results.articles && results.articles.length > 0) ||
-      (results.books && results.books.length > 0));
+      (results.books && results.books.length > 0) ||
+      (results.videos && results.videos.length > 0));
 
   return (
     <div
@@ -221,8 +222,8 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
                         c.instructors && c.instructors.length > 0
                           ? c.instructors[0].name
                           : 'SOFE Faculty';
-                      const durationStr = c.stats?.totalDurationSec
-                        ? `${Math.round(c.stats.totalDurationSec / 60)}m`
+                      const durationStr = c.stats?.durationSec
+                        ? `${Math.round(c.stats.durationSec / 60)}m`
                         : 'Curriculum Track';
                       return (
                         <div
@@ -373,6 +374,62 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
                             <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
                               {b.author}
                             </span>
+                          </div>
+                        </div>
+                        <ChevronRight size={16} color="var(--color-muted)" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Videos */}
+              {results.videos && results.videos.length > 0 && (
+                <div>
+                  <span className="eyebrow" style={{ display: 'block', marginBottom: '8px' }}>
+                    Videos ({results.videos.length})
+                  </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {results.videos.map((v) => (
+                      <div
+                        key={v.id || v.slug}
+                        onClick={() =>
+                          handleSelect(`/search?q=${encodeURIComponent(query)}&type=video`)
+                        }
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '10px 14px',
+                          borderRadius: 'var(--radius-md)',
+                          backgroundColor: 'var(--color-slate-card)',
+                          border: '1px solid var(--color-border)',
+                          cursor: 'pointer',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = 'var(--color-slate-raised)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = 'var(--color-slate-card)';
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                          <Play size={16} color="var(--color-info)" />
+                          <div>
+                            <p
+                              style={{
+                                fontSize: '14px',
+                                fontWeight: 600,
+                                color: 'var(--color-cream)',
+                              }}
+                            >
+                              {v.title}
+                            </p>
+                            {typeof v.durationSec === 'number' && v.durationSec > 0 && (
+                              <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
+                                {Math.round(v.durationSec / 60)}m video
+                              </span>
+                            )}
                           </div>
                         </div>
                         <ChevronRight size={16} color="var(--color-muted)" />

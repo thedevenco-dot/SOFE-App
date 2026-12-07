@@ -3,19 +3,25 @@
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { useAuth } from '../../lib/auth-context';
 import { formatPhoneForDisplay } from '../../lib/phone-utils';
+import { getSafeRedirectPath } from '../../lib/utils';
 
 function VerifyForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = getSafeRedirectPath(searchParams?.get('next'), '/dashboard');
+
   const {
     user,
+    sofeUser,
     isAuthenticated,
+    isSuspended,
     sessionStatus,
     loading,
     error,
@@ -35,11 +41,22 @@ function VerifyForm() {
 
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
+  const postAuthPath =
+    sofeUser && !sofeUser.onboardingCompletedAt && !isSuspended
+      ? nextPath && nextPath !== '/dashboard'
+        ? `/onboarding?next=${encodeURIComponent(nextPath)}`
+        : '/onboarding'
+      : nextPath;
+
   useEffect(() => {
-    if (!loading && isAuthenticated && sessionStatus === 'authenticated') {
-      router.replace('/dashboard');
+    if (
+      !loading &&
+      isAuthenticated &&
+      (sessionStatus === 'authenticated' || sessionStatus === 'suspended')
+    ) {
+      router.replace(postAuthPath);
     }
-  }, [loading, isAuthenticated, sessionStatus, router]);
+  }, [loading, isAuthenticated, sessionStatus, router, postAuthPath]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -127,7 +144,8 @@ function VerifyForm() {
 
   const handleChangeNumber = () => {
     clearPhoneAuth();
-    router.push('/login');
+    const rawNext = searchParams?.get('next');
+    router.push(rawNext ? `/login?next=${encodeURIComponent(nextPath)}` : '/login');
   };
 
   const handleRetrySession = async () => {
@@ -135,7 +153,11 @@ function VerifyForm() {
     await retrySession();
   };
 
-  if (!loading && isAuthenticated && sessionStatus === 'authenticated') {
+  if (
+    !loading &&
+    isAuthenticated &&
+    (sessionStatus === 'authenticated' || sessionStatus === 'suspended')
+  ) {
     return (
       <Card
         variant="elevated"

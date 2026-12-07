@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import './globals.css';
 import { AuthProvider } from '../lib/auth-context';
 import { AppShell } from '../components/layout/AppShell';
+import { ToastProvider } from '../components/ui/Toast';
 
 export const metadata: Metadata = {
   title: 'SOFE — School of Founder Education',
@@ -30,9 +31,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           fontFamily: 'var(--font-body)',
         }}
       >
-        <AuthProvider>
-          <AppShell>{children}</AppShell>
-        </AuthProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <AppShell>{children}</AppShell>
+          </AuthProvider>
+        </ToastProvider>
       </body>
     </html>
   );

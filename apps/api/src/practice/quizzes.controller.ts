@@ -9,6 +9,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { Auth } from '../common/decorators/auth.decorator';
+import { RateLimit } from '../common/decorators/rate-limit.decorator';
 import { QuizService } from './quiz.service';
 import { submitQuizAttemptSchema, type SubmitQuizAttemptDto } from '@sofe/shared';
 
@@ -29,6 +30,7 @@ export class QuizzesController {
     return this.quizService.getPublicQuiz(id);
   }
 
+  @RateLimit({ limit: 15, ttl: 60_000, userScoped: true, ipLimit: 60 })
   @Post(':id/submit')
   async submitQuiz(
     @Req() req: AuthenticatedRequest,

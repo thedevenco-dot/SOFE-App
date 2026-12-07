@@ -2,6 +2,7 @@ import { Controller, Post, Body, Headers, HttpCode, HttpStatus } from '@nestjs/c
 import { ApiTags, ApiOperation, ApiResponse, ApiHeader } from '@nestjs/swagger';
 import { Public } from '../common/decorators/public.decorator';
 import { Auth } from '../common/decorators/auth.decorator';
+import { RateLimit } from '../common/decorators/rate-limit.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthService, SessionResponse, LogoutResponse } from './auth.service';
 import { UserDocument } from '../database/schemas/user.schema';
@@ -13,6 +14,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Public()
+  @RateLimit({ limit: 10, ttl: 60_000 })
   @Post('session')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Create or load user session after Firebase login' })
@@ -36,6 +38,7 @@ export class AuthController {
   }
 
   @Auth()
+  @RateLimit({ limit: 20, ttl: 60_000 })
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Logout and optionally invalidate push token' })

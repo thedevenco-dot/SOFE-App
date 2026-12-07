@@ -1,510 +1,494 @@
 'use client';
 
-import React from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
-import { Play, Flame, Award, Compass, FileText, Library, ArrowRight } from 'lucide-react';
-import { useAuth } from '../../lib/auth-context';
-import { MOCK_LEARNER_USER, MOCK_COURSES } from '../../data/mock-data';
+import { ArrowRight, CheckCircle2, FileText, MapPin, User } from 'lucide-react';
+import { AuthGuard } from '../../components/auth/AuthGuard';
+import { ContinueAndEnrollmentsSection } from '../../components/dashboard/ContinueAndEnrollmentsSection';
+import { DailyContentSection } from '../../components/dashboard/DailyContentSection';
+import { DailyPlanSection } from '../../components/dashboard/DailyPlanSection';
+import { DashboardStatsSection } from '../../components/dashboard/DashboardStatsSection';
+import { VisionBoardSection } from '../../components/dashboard/VisionBoardSection';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ProgressBar } from '../../components/ui/ProgressBar';
-import { CourseCard } from '../../components/cards/CourseCard';
+import {
+  apiClient,
+  isApiClientError,
+  type ApiContinueLearningData,
+  type ApiCourse,
+  type ApiDailyPlan,
+  type ApiEnrollment,
+  type ApiHomeDashboardResponse,
+  type ApiQuoteItem,
+  type ApiVisionBoardItem,
+  type ApiWordItem,
+  type BackendUser,
+  type UserStatsResponseDto,
+} from '../../lib/api-client';
+import { useAuth } from '../../lib/auth-context';
 
-export default function DashboardPage() {
-  const { user, sofeUser } = useAuth();
-  const learner = MOCK_LEARNER_USER;
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (isApiClientError(err)) return err.message;
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
 
-  const displayName = user?.displayName || sofeUser?.name || learner.name;
-  const firstName = displayName.split(' ')[0] || 'Founder';
+function getProfileCompletion(sofeUser: BackendUser | null): {
+  completedCount: number;
+  totalCount: number;
+  percent: number;
+} {
+  if (!sofeUser) {
+    return { completedCount: 0, totalCount: 6, percent: 0 };
+  }
+  const checks = [
+    Boolean(sofeUser.name && sofeUser.name !== 'Aspiring Founder'),
+    Boolean(sofeUser.headline?.trim()),
+    Boolean(sofeUser.bio?.trim()),
+    Boolean(sofeUser.location?.trim()),
+    Boolean(sofeUser.interests && sofeUser.interests.length > 0),
+    Boolean(sofeUser.goals && sofeUser.goals.length > 0),
+  ];
+  const completedCount = checks.filter(Boolean).length;
+  return {
+    completedCount,
+    totalCount: checks.length,
+    percent: Math.round((completedCount / checks.length) * 100),
+  };
+}
 
-  const continueCourse = learner.enrolledCourses[0];
-  const recommendedCourses = MOCK_COURSES.filter(
-    (c) => !learner.enrolledCourses.some((ec) => ec.courseSlug === c.slug),
-  );
+function DashboardContent() {
+  const { user, sofeUser, isAuthenticated, updateSofeUser } = useAuth();
+
+  const browserTz = useMemo(() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  // Identity & Home Payload
+  const [homeData, setHomeData] = useState<ApiHomeDashboardResponse | null>(null);
+  const [dailyContentError, setDailyContentError] = useState<string | null>(null);
+  const [quotes, setQuotes] = useState<ApiQuoteItem[]>([]);
+  const [words, setWords] = useState<ApiWordItem[]>([]);
+  const [dailyContentLoading, setDailyContentLoading] = useState<boolean>(true);
+
+  // /me/stats
+  const [stats, setStats] = useState<UserStatsResponseDto | null>(null);
+  const [statsLoading, setStatsLoading] = useState<boolean>(true);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  // /home/plan
+  const [dailyPlan, setDailyPlan] = useState<ApiDailyPlan | null>(null);
+  const [planLoading, setPlanLoading] = useState<boolean>(true);
+  const [planError, setPlanError] = useState<string | null>(null);
+
+  // /home/vision-board
+  const [visionBoard, setVisionBoard] = useState<ApiVisionBoardItem[]>([]);
+  const [visionLoading, setVisionLoading] = useState<boolean>(true);
+  const [visionError, setVisionError] = useState<string | null>(null);
+
+  // Learning Progress (/courses/continue, /enrollments, /courses)
+  const [continueData, setContinueData] = useState<ApiContinueLearningData | null>(null);
+  const [continueLoading, setContinueLoading] = useState<boolean>(true);
+  const [continueError, setContinueError] = useState<string | null>(null);
+
+  const [enrollments, setEnrollments] = useState<ApiEnrollment[]>([]);
+  const [enrollmentsLoading, setEnrollmentsLoading] = useState<boolean>(true);
+  const [enrollmentsError, setEnrollmentsError] = useState<string | null>(null);
+
+  const [catalogCourses, setCatalogCourses] = useState<ApiCourse[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+
+  const loadStats = useCallback(async () => {
+    setStatsLoading(true);
+    setStatsError(null);
+    try {
+      const res = await apiClient.getMyStats();
+      setStats(res);
+    } catch (err) {
+      setStatsError(getErrorMessage(err, 'Failed to fetch learning statistics.'));
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
+
+  const loadDailyPlan = useCallback(async () => {
+    setPlanLoading(true);
+    setPlanError(null);
+    try {
+      const res = await apiClient.getDailyPlan({ tz: browserTz });
+      setDailyPlan(res.data);
+    } catch (err) {
+      setPlanError(getErrorMessage(err, 'Failed to fetch daily learning plan.'));
+    } finally {
+      setPlanLoading(false);
+    }
+  }, [browserTz]);
+
+  const loadVisionBoard = useCallback(async () => {
+    setVisionLoading(true);
+    setVisionError(null);
+    try {
+      const res = await apiClient.getVisionBoard();
+      setVisionBoard(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setVisionError(getErrorMessage(err, 'Failed to load vision board items.'));
+    } finally {
+      setVisionLoading(false);
+    }
+  }, []);
+
+  const loadDailyContent = useCallback(async () => {
+    setDailyContentLoading(true);
+    setDailyContentError(null);
+
+    const [homeRes, quotesRes, wordsRes] = await Promise.allSettled([
+      apiClient.getHomeDashboard(browserTz),
+      apiClient.getQuotes(),
+      apiClient.getWords(),
+    ]);
+
+    if (homeRes.status === 'fulfilled') {
+      setHomeData(homeRes.value.data);
+    } else {
+      setDailyContentError(getErrorMessage(homeRes.reason, 'Failed to load daily summary.'));
+    }
+
+    if (quotesRes.status === 'fulfilled') {
+      setQuotes(Array.isArray(quotesRes.value.data) ? quotesRes.value.data : []);
+    }
+
+    if (wordsRes.status === 'fulfilled') {
+      setWords(Array.isArray(wordsRes.value.data) ? wordsRes.value.data : []);
+    }
+
+    setDailyContentLoading(false);
+  }, [browserTz]);
+
+  const loadContinue = useCallback(async () => {
+    setContinueLoading(true);
+    setContinueError(null);
+    try {
+      const res = await apiClient.getContinueLearning();
+      setContinueData(res.data);
+    } catch (err) {
+      // Backend ContentModule (:slug) can shadow /courses/continue and return 404 NOT_FOUND;
+      // fall back cleanly to /home continueLearning when /courses/continue returns 404.
+      if (isApiClientError(err) && err.statusCode === 404) {
+        setContinueData(null);
+      } else {
+        setContinueError(getErrorMessage(err, 'Failed to load resume lesson state.'));
+      }
+    } finally {
+      setContinueLoading(false);
+    }
+  }, []);
+
+  const loadEnrollments = useCallback(async () => {
+    setEnrollmentsLoading(true);
+    setEnrollmentsError(null);
+    try {
+      const res = await apiClient.getEnrollments();
+      setEnrollments(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setEnrollmentsError(getErrorMessage(err, 'Failed to load enrolled courses from backend.'));
+    } finally {
+      setEnrollmentsLoading(false);
+    }
+  }, []);
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const res = await apiClient.getCourses({ limit: 6 });
+      setCatalogCourses(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setCatalogError(getErrorMessage(err, 'Failed to load published courses.'));
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    void Promise.allSettled([
+      loadStats(),
+      loadDailyPlan(),
+      loadVisionBoard(),
+      loadDailyContent(),
+      loadContinue(),
+      loadEnrollments(),
+      loadCatalog(),
+    ]);
+  }, [
+    isAuthenticated,
+    loadStats,
+    loadDailyPlan,
+    loadVisionBoard,
+    loadDailyContent,
+    loadContinue,
+    loadEnrollments,
+    loadCatalog,
+  ]);
+
+  const displayName = sofeUser?.name || user?.displayName || 'Founder';
+  const profileCompletion = useMemo(() => getProfileCompletion(sofeUser), [sofeUser]);
+
+  const resolvedContinueData = useMemo<ApiContinueLearningData | null>(() => {
+    if (continueData?.lesson) return continueData;
+    const fallback = homeData?.continueLearning;
+    if (!fallback) return null;
+    return {
+      courseId: fallback.courseId,
+      lesson: {
+        id: fallback.lessonId,
+        _id: fallback.lessonId,
+        title: fallback.lessonTitle,
+        durationSec: fallback.durationSec,
+      },
+      progress: {
+        percent: fallback.percent,
+      },
+    };
+  }, [continueData, homeData?.continueLearning]);
 
   return (
     <div className="container" style={{ paddingTop: '32px', paddingBottom: '80px' }}>
-      {/* 1. PERSONALIZED WELCOME BAR */}
-      <div
+      {/* A. WELCOME SECTION */}
+      <section
+        aria-label="Learner Welcome"
         style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
           alignItems: 'center',
           gap: '20px',
           marginBottom: '32px',
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <Badge variant="orange" size="sm">
-              Active Founder Cohort
+              Learner Workspace
             </Badge>
-            <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
-              Winter 2026 Edition
-            </span>
+            {sofeUser?.isVerifiedFounder && (
+              <Badge variant="emerald" size="sm" dot>
+                Verified Founder
+              </Badge>
+            )}
+            {sofeUser?.location && (
+              <span
+                style={{
+                  fontSize: '12px',
+                  color: 'var(--color-muted)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+              >
+                <MapPin size={12} />
+                {sofeUser.location}
+              </span>
+            )}
           </div>
+
           <h1
             className="font-heading"
             style={{
               fontSize: 'clamp(1.85rem, 3.2vw, 2.5rem)',
               fontWeight: 700,
               color: 'var(--color-cream)',
+              lineHeight: 1.2,
             }}
           >
-            Welcome back, {firstName}
+            {homeData?.greeting || `Welcome back, ${displayName}`}
           </h1>
-          <p style={{ fontSize: '13px', color: 'var(--color-muted)' }}>
-            Your founder operating curriculum is active. Pick up where you left off.
+
+          <p style={{ fontSize: '14px', color: 'var(--color-muted)', lineHeight: 1.55 }}>
+            {sofeUser?.headline ||
+              'Track your active courses, daily study plan, and founder milestones.'}
           </p>
         </div>
 
-        {/* Streak & Milestone Badges */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              backgroundColor: 'var(--color-slate-card)',
-              border: '1px solid var(--color-border)',
-              padding: '8px 16px',
-              borderRadius: 'var(--radius-pill)',
-            }}
-          >
-            <div
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '50%',
-                backgroundColor: 'rgba(255, 132, 41, 0.15)',
-                color: 'var(--color-orange)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Flame size={16} />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-cream)' }}>
-                {learner.currentStreakDays} Day Streak
-              </span>
-              <span style={{ fontSize: '10px', color: 'var(--color-muted)' }}>Habit Active</span>
-            </div>
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              backgroundColor: 'var(--color-slate-card)',
-              border: '1px solid var(--color-border)',
-              padding: '8px 16px',
-              borderRadius: 'var(--radius-pill)',
-            }}
-            className="desktop-stat-badge"
-          >
-            <div
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '50%',
-                backgroundColor: 'rgba(217, 144, 69, 0.15)',
-                color: 'var(--color-gold)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Award size={16} />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-cream)' }}>
-                {learner.totalHoursLearned}h Completed
-              </span>
-              <span style={{ fontSize: '10px', color: 'var(--color-muted)' }}>Verified Time</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. CONTINUE LEARNING HERO BANNER */}
-      {continueCourse && (
+        {/* Profile Completion Card (computed solely from backend User fields) */}
         <Card
-          variant="elevated"
           style={{
-            marginBottom: '40px',
-            padding: '28px',
+            padding: '18px 20px',
             backgroundColor: 'var(--color-slate-card)',
-            border: '1px solid var(--color-border-accent)',
-            borderRadius: 'var(--radius-2xl)',
-            position: 'relative',
-            overflow: 'hidden',
-            background: 'linear-gradient(135deg, #10273d 0%, #0d2033 100%)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-xl)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
           }}
         >
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-              gap: '28px',
-              alignItems: 'center',
-            }}
-          >
-            {/* Left Info */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Badge variant="orange" size="sm" dot>
-                  Active Syllabus
-                </Badge>
-                <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
-                  Current Lesson: {continueCourse.lastLessonTitle}
-                </span>
-              </div>
-
-              <h2
-                className="font-heading"
-                style={{
-                  fontSize: 'clamp(1.4rem, 2.5vw, 1.85rem)',
-                  fontWeight: 700,
-                  color: 'var(--color-cream)',
-                  lineHeight: 1.25,
-                }}
-              >
-                {continueCourse.courseTitle}
-              </h2>
-
-              <p style={{ fontSize: '13px', color: 'var(--color-muted)', lineHeight: 1.5 }}>
-                Mastering value propositions, non-consensus discovery, and founder-led market
-                validation.
-              </p>
-
-              {/* Progress Track */}
-              <div
-                style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxWidth: '360px' }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    color: 'var(--color-muted)',
-                  }}
-                >
-                  <span>Curriculum Progress</span>
-                  <span style={{ color: 'var(--color-orange)' }}>
-                    {continueCourse.progressPercent}%
-                  </span>
-                </div>
-                <ProgressBar value={continueCourse.progressPercent} size="md" color="orange" />
-              </div>
-
-              {/* Resume Action */}
-              <div style={{ marginTop: '8px' }}>
-                <Link href={`/learn/${continueCourse.courseSlug}/${continueCourse.lastLessonId}`}>
-                  <Button variant="primary" size="md" iconRight={<Play size={16} fill="#031320" />}>
-                    Resume Classroom Session
-                  </Button>
-                </Link>
-              </div>
-            </div>
-
-            {/* Right Interactive Preview Thumbnail */}
-            <div
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span
               style={{
-                position: 'relative',
-                aspectRatio: '16/9',
-                borderRadius: 'var(--radius-xl)',
-                overflow: 'hidden',
-                backgroundColor: 'var(--color-navy-deep)',
-                border: '1px solid var(--color-border-raised)',
-                boxShadow: 'var(--shadow-card)',
+                fontSize: '12px',
+                fontWeight: 600,
+                color: 'var(--color-cream)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
               }}
             >
-              <Image
-                src="https://images.unsplash.com/photo-1559136555-9303baea8ebd?auto=format&fit=crop&w=800&q=80"
-                alt="Active Session Preview"
-                fill
-                sizes="(max-width: 768px) 100vw, 500px"
-                style={{ objectFit: 'cover' }}
-              />
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background: 'linear-gradient(180deg, transparent 40%, rgba(6,30,48,0.85) 100%)',
-                  display: 'flex',
-                  alignItems: 'flex-end',
-                  padding: '16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div
-                    style={{
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: '50%',
-                      backgroundColor: 'var(--color-orange)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#031320',
-                    }}
-                  >
-                    <Play size={14} fill="#031320" style={{ marginLeft: '2px' }} />
-                  </div>
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-cream)' }}>
-                    Lesson 1 · Foundations of Value Creation
-                  </span>
-                </div>
-              </div>
-            </div>
+              {profileCompletion.percent === 100 ? (
+                <CheckCircle2 size={15} color="var(--color-success)" />
+              ) : (
+                <User size={15} color="var(--color-orange)" />
+              )}
+              Profile Completion
+            </span>
+            <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-orange)' }}>
+              {profileCompletion.percent}%
+            </span>
+          </div>
+          <ProgressBar
+            value={profileCompletion.percent}
+            size="sm"
+            color={profileCompletion.percent === 100 ? 'success' : 'orange'}
+          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
+              {profileCompletion.completedCount} of {profileCompletion.totalCount} profile fields
+              set
+            </span>
+            <Link href="/profile">
+              <Button variant="ghost" size="sm" iconRight={<ArrowRight size={12} />}>
+                {profileCompletion.percent === 100 ? 'View Profile' : 'Complete Profile'}
+              </Button>
+            </Link>
           </div>
         </Card>
-      )}
+      </section>
 
-      {/* 3. WORKSPACE SHORTCUT TILES */}
-      <div style={{ marginBottom: '40px' }}>
-        <span className="eyebrow" style={{ display: 'block', marginBottom: '10px' }}>
-          Quick Navigation
-        </span>
-        <div
+      {/* D. LEARNING STATISTICS (/me/stats) */}
+      <DashboardStatsSection
+        stats={stats}
+        loading={statsLoading}
+        error={statsError}
+        onRetry={() => void loadStats()}
+      />
+
+      {/* B. LEARNING PROGRESS (/courses/continue, /enrollments, /courses) */}
+      <ContinueAndEnrollmentsSection
+        continueData={resolvedContinueData}
+        continueLoading={
+          continueLoading || (!continueData?.lesson && !continueError && dailyContentLoading)
+        }
+        continueError={continueError}
+        onRetryContinue={() => void loadContinue()}
+        enrollments={enrollments}
+        enrollmentsLoading={enrollmentsLoading}
+        enrollmentsError={enrollmentsError}
+        onRetryEnrollments={() => void loadEnrollments()}
+        catalogCourses={catalogCourses}
+        catalogLoading={catalogLoading}
+        catalogError={catalogError}
+      />
+
+      {/* C. DAILY PLAN & E. VISION BOARD */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+          gap: '24px',
+          marginBottom: '36px',
+          alignItems: 'start',
+        }}
+      >
+        <DailyPlanSection
+          plan={dailyPlan}
+          loading={planLoading}
+          error={planError}
+          onRetry={() => void loadDailyPlan()}
+          onPlanUpdated={setDailyPlan}
+          onTaskToggledSuccess={() => void loadStats()}
+        />
+
+        <VisionBoardSection
+          items={visionBoard}
+          loading={visionLoading}
+          error={visionError}
+          onRetry={() => void loadVisionBoard()}
+          onItemsChange={setVisionBoard}
+        />
+      </div>
+
+      {/* F. DAILY QUOTE & FOCUS WORD */}
+      <div style={{ marginBottom: homeData?.spotlightArticle ? '36px' : '0' }}>
+        <DailyContentSection
+          dailyQuote={homeData?.quote || null}
+          dailyWord={homeData?.word || null}
+          quotes={quotes}
+          words={words}
+          loading={dailyContentLoading}
+          error={dailyContentError}
+          sofeUser={sofeUser}
+          onUserUpdated={updateSofeUser}
+          onRetry={() => void loadDailyContent()}
+        />
+      </div>
+
+      {/* SPOTLIGHT PLAYBOOK (from /home) */}
+      {homeData?.spotlightArticle && (
+        <Card
+          variant="interactive"
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            padding: '22px 24px',
+            backgroundColor: 'var(--color-slate-card)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-xl)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
             gap: '16px',
           }}
         >
-          <Link href="/courses">
-            <Card
-              variant="interactive"
-              style={{
-                padding: '16px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-              }}
-            >
-              <div
-                style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: 'var(--radius-sm)',
-                  backgroundColor: 'rgba(255, 132, 41, 0.15)',
-                  color: 'var(--color-orange)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Compass size={18} />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-cream)' }}>
-                  Browse Disciplines
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxWidth: '620px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Badge variant="gold" size="sm">
+                Spotlight Essay
+              </Badge>
+              {homeData.spotlightArticle.topicName && (
+                <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
+                  {homeData.spotlightArticle.topicName} · {homeData.spotlightArticle.readTimeMin}{' '}
+                  min read
                 </span>
-                <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
-                  All masterclasses
-                </span>
-              </div>
-            </Card>
-          </Link>
-
-          <Link href="/articles">
-            <Card
-              variant="interactive"
-              style={{
-                padding: '16px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-              }}
-            >
-              <div
-                style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: 'var(--radius-sm)',
-                  backgroundColor: 'rgba(61, 214, 140, 0.15)',
-                  color: 'var(--color-success)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <FileText size={18} />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-cream)' }}>
-                  Founder Essays
-                </span>
-                <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
-                  Case studies & notes
-                </span>
-              </div>
-            </Card>
-          </Link>
-
-          <Link href="/books">
-            <Card
-              variant="interactive"
-              style={{
-                padding: '16px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-              }}
-            >
-              <div
-                style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: 'var(--radius-sm)',
-                  backgroundColor: 'rgba(76, 155, 232, 0.15)',
-                  color: 'var(--color-info)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Library size={18} />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-cream)' }}>
-                  Startup Library
-                </span>
-                <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
-                  Distilled books
-                </span>
-              </div>
-            </Card>
-          </Link>
-
-          <Link href="/profile">
-            <Card
-              variant="interactive"
-              style={{
-                padding: '16px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-              }}
-            >
-              <div
-                style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: 'var(--radius-sm)',
-                  backgroundColor: 'rgba(217, 144, 69, 0.15)',
-                  color: 'var(--color-gold)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Award size={18} />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-cream)' }}>
-                  Credentials & Progress
-                </span>
-                <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
-                  Profile settings
-                </span>
-              </div>
-            </Card>
-          </Link>
-        </div>
-      </div>
-
-      {/* 4. ENROLLED CURRICULUM */}
-      <div style={{ marginBottom: '48px' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '20px',
-          }}
-        >
-          <div>
-            <span className="eyebrow" style={{ display: 'block', marginBottom: '6px' }}>
-              Enrolled Curriculum
-            </span>
-            <h2 className="font-heading" style={{ fontSize: '22px', color: 'var(--color-cream)' }}>
-              Active Founder Courses
-            </h2>
+              )}
+            </div>
+            <h3 className="font-heading" style={{ fontSize: '19px', color: 'var(--color-cream)' }}>
+              {homeData.spotlightArticle.title}
+            </h3>
+            <p style={{ fontSize: '13px', color: 'var(--color-muted)', lineHeight: 1.5 }}>
+              {homeData.spotlightArticle.excerpt}
+            </p>
           </div>
-          <Link href="/courses">
-            <Button variant="ghost" size="sm" iconRight={<ArrowRight size={14} />}>
-              Explore More
+          <Link href={`/articles/${homeData.spotlightArticle.slug}`}>
+            <Button variant="secondary" size="sm" iconLeft={<FileText size={14} />}>
+              Read Playbook
             </Button>
           </Link>
-        </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-            gap: '24px',
-          }}
-        >
-          {learner.enrolledCourses.map((ec) => {
-            const fullCourse = MOCK_COURSES.find((c) => c.slug === ec.courseSlug);
-            if (!fullCourse) return null;
-            return (
-              <CourseCard
-                key={ec.courseSlug}
-                course={{ ...fullCourse, progressPercent: ec.progressPercent }}
-                showProgress
-              />
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 5. RECOMMENDED DISCIPLINES */}
-      <div>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '20px',
-          }}
-        >
-          <div>
-            <span className="eyebrow" style={{ display: 'block', marginBottom: '6px' }}>
-              Recommended Next
-            </span>
-            <h2 className="font-heading" style={{ fontSize: '22px', color: 'var(--color-cream)' }}>
-              Advanced Founder Disciplines
-            </h2>
-          </div>
-          <Link href="/courses">
-            <Button variant="ghost" size="sm" iconRight={<ArrowRight size={14} />}>
-              View All
-            </Button>
-          </Link>
-        </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-            gap: '24px',
-          }}
-        >
-          {recommendedCourses.slice(0, 3).map((c) => (
-            <CourseCard key={c.id || c.slug} course={c} />
-          ))}
-        </div>
-      </div>
+        </Card>
+      )}
     </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={null}>
+      <AuthGuard>
+        <DashboardContent />
+      </AuthGuard>
+    </Suspense>
   );
 }

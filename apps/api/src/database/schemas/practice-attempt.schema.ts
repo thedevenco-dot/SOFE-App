@@ -43,3 +43,4 @@ export const PracticeAttemptSchema = SchemaFactory.createForClass(PracticeAttemp
 
 PracticeAttemptSchema.index({ userId: 1, createdAt: -1 });
 PracticeAttemptSchema.index({ userId: 1, quizId: 1, createdAt: -1 });
+PracticeAttemptSchema.index({ userId: 1, passed: 1, quizId: 1 });

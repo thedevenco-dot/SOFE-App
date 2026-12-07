@@ -27,7 +27,7 @@ import {
   GlobalPracticeSchedule,
   GlobalPracticeScheduleDocument,
 } from '../database/schemas';
-import { getDateKeyInTimezone } from '../home/home.service';
+import { getDateKeyInTimezone } from '../common/utils/timezone.util';
 import { StreakService } from '../points/streak.service';
 import { PointsService } from '../points/points.service';
 import { RewardsService } from '../rewards/rewards.service';

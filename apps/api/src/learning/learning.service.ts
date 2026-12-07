@@ -7,13 +7,18 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
+  COURSE_STATUSES,
   ERROR_CODES,
   ENROLLMENT_SOURCES,
   ENROLLMENT_STATUSES,
   LESSON_PROGRESS_STATUSES,
+  LESSON_STATUSES,
   LESSON_TYPES,
+  QUIZ_STATUSES,
   type LessonProgressStatus,
   type PlaybackTokenResponseDto,
+  type PublicQuizDto,
+  type SubmitQuizAttemptDto,
 } from '@sofe/shared';
 import {
   Course,
@@ -24,13 +29,20 @@ import {
   LessonDocument,
   LessonProgress,
   LessonProgressDocument,
+  Quiz,
+  QuizDocument,
 } from '../database/schemas';
 import { MuxService } from '../media/mux.service';
+import { QuizService } from '../practice/quiz.service';
 
 export interface LessonProgressUpdateDto {
   watchedSec: number;
   percent: number;
   completed: boolean;
+}
+
+export interface SubmitLessonQuizDto extends SubmitQuizAttemptDto {
+  quizId?: string;
 }
 
 @Injectable()
@@ -44,15 +56,20 @@ export class LearningService {
     private readonly courseModel: Model<CourseDocument>,
     @InjectModel(Lesson.name)
     private readonly lessonModel: Model<LessonDocument>,
+    @InjectModel(Quiz.name)
+    private readonly quizModel: Model<QuizDocument>,
     private readonly muxService: MuxService,
+    private readonly quizService: QuizService,
   ) {}
 
   /**
-   * Helper: Resolves a Course by ObjectId string or URL slug.
+   * Helper: Resolves a published Course by ObjectId string or URL slug.
    */
-  private async findCourseByIdOrSlug(idOrSlug: string): Promise<CourseDocument> {
+  private async findPublishedCourseByIdOrSlug(idOrSlug: string): Promise<CourseDocument> {
     const isObjectId = Types.ObjectId.isValid(idOrSlug) && idOrSlug.length === 24;
-    const query = isObjectId ? { _id: idOrSlug } : { slug: idOrSlug };
+    const query = isObjectId
+      ? { _id: idOrSlug, status: COURSE_STATUSES.PUBLISHED }
+      : { slug: idOrSlug, status: COURSE_STATUSES.PUBLISHED };
     const course = await this.courseModel.findOne(query);
     if (!course) {
       throw new NotFoundException({
@@ -64,12 +81,51 @@ export class LearningService {
   }
 
   /**
-   * Verifies if a user has an active enrollment or if the course is free.
+   * Helper: Resolves a published Lesson whose parent Course is also published.
+   */
+  private async findPublishedLessonById(lessonId: string): Promise<LessonDocument> {
+    if (!Types.ObjectId.isValid(lessonId)) {
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Invalid lesson ID',
+      });
+    }
+
+    const lesson = await this.lessonModel.findOne({
+      _id: lessonId,
+      status: LESSON_STATUSES.PUBLISHED,
+    });
+    if (!lesson) {
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Lesson not found',
+      });
+    }
+
+    const parentCourse = await this.courseModel.findOne({
+      _id: lesson.courseId,
+      status: COURSE_STATUSES.PUBLISHED,
+    });
+    if (!parentCourse) {
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Course not found',
+      });
+    }
+
+    return lesson;
+  }
+
+  /**
+   * Verifies if a user has an active or completed enrollment in a published course.
+   * Both free and paid courses require explicit enrollment for non-preview access.
    */
   async checkCourseAccess(userId: string, courseId: Types.ObjectId): Promise<boolean> {
-    const course = await this.courseModel.findById(courseId);
+    const course = await this.courseModel.findOne({
+      _id: courseId,
+      status: COURSE_STATUSES.PUBLISHED,
+    });
     if (!course) return false;
-    if (course.priceInr === 0) return true;
 
     const enrollment = await this.enrollmentModel.findOne({
       userId: new Types.ObjectId(userId),
@@ -93,23 +149,27 @@ export class LearningService {
       .sort({ 'progress.lastAccessedAt': -1 })
       .populate({
         path: 'courseId',
-        select: 'title slug subtitle thumbnailUrl level priceInr stats instructors categoryId',
+        select: 'title slug subtitle thumbnailUrl level priceInr stats instructorIds categoryId',
         populate: [
-          { path: 'instructors', select: 'name title avatarUrl' },
+          { path: 'instructorIds', select: 'name title avatarUrl' },
           { path: 'categoryId', select: 'name slug' },
         ],
       })
-      .populate('progress.lastLessonId', 'title order type durationSec');
+      .populate({
+        path: 'progress.lastLessonId',
+        select: 'title order type durationSec',
+        match: { status: LESSON_STATUSES.PUBLISHED },
+      });
 
     return enrollments;
   }
 
   /**
    * POST /courses/:id/enroll
-   * Enrolls a user in a free course directly.
+   * Idempotently enrolls a learner in a published free course.
    */
   async enrollFreeCourse(userId: string, courseIdOrSlug: string) {
-    const course = await this.findCourseByIdOrSlug(courseIdOrSlug);
+    const course = await this.findPublishedCourseByIdOrSlug(courseIdOrSlug);
     if (course.priceInr > 0) {
       throw new BadRequestException({
         code: ERROR_CODES.PAYMENT_FAILED,
@@ -120,9 +180,19 @@ export class LearningService {
     const uId = new Types.ObjectId(userId);
     const cId = course._id as Types.ObjectId;
 
-    let enrollment = await this.enrollmentModel.findOne({ userId: uId, courseId: cId });
-    if (!enrollment) {
-      enrollment = await this.enrollmentModel.create({
+    const existing = await this.enrollmentModel.findOne({ userId: uId, courseId: cId });
+    if (existing) {
+      if (existing.status === ENROLLMENT_STATUSES.REVOKED) {
+        throw new ForbiddenException({
+          code: ERROR_CODES.FORBIDDEN,
+          message: 'Your enrollment in this course has been revoked.',
+        });
+      }
+      return existing;
+    }
+
+    try {
+      const enrollment = await this.enrollmentModel.create({
         userId: uId,
         courseId: cId,
         source: ENROLLMENT_SOURCES.FREE,
@@ -134,21 +204,27 @@ export class LearningService {
         },
       });
 
-      // Increment course enrolled count stat
       await this.courseModel.findByIdAndUpdate(cId, {
         $inc: { 'stats.enrolledCount': 1 },
       });
-    }
 
-    return enrollment;
+      return enrollment;
+    } catch (err: unknown) {
+      const mongoCode = (err as { code?: number } | null)?.code;
+      if (mongoCode === 11000) {
+        const raced = await this.enrollmentModel.findOne({ userId: uId, courseId: cId });
+        if (raced) return raced;
+      }
+      throw err;
+    }
   }
 
   /**
    * GET /courses/:id/curriculum
-   * Returns complete course curriculum with user's lesson progress.
+   * Returns complete published course curriculum with user's lesson progress.
    */
   async getCourseCurriculum(userId: string, courseIdOrSlug: string) {
-    const course = await this.findCourseByIdOrSlug(courseIdOrSlug);
+    const course = await this.findPublishedCourseByIdOrSlug(courseIdOrSlug);
     const hasAccess = await this.checkCourseAccess(userId, course._id as Types.ObjectId);
 
     if (!hasAccess) {
@@ -158,12 +234,10 @@ export class LearningService {
       });
     }
 
-    // Fetch all lessons for this course
     const lessons = await this.lessonModel
-      .find({ courseId: course._id })
-      .sort({ moduleId: 1, order: 1 });
+      .find({ courseId: course._id, status: LESSON_STATUSES.PUBLISHED })
+      .sort({ order: 1 });
 
-    // Fetch user progress for all lessons in this course
     const progressList = await this.lessonProgressModel.find({
       userId: new Types.ObjectId(userId),
       courseId: course._id,
@@ -174,10 +248,12 @@ export class LearningService {
       progressMap.set(prog.lessonId.toString(), prog);
     }
 
-    // Stitch modules from course.modules with lessons & progress
-    const modules = (course.modules || []).map((mod) => {
+    const sortedModules = [...(course.modules || [])].sort((a, b) => a.order - b.order);
+    const modules = sortedModules.map((mod) => {
       const modIdStr = mod._id ? mod._id.toString() : '';
-      const moduleLessons = lessons.filter((l) => l.moduleId.toString() === modIdStr);
+      const moduleLessons = lessons
+        .filter((l) => l.moduleId.toString() === modIdStr)
+        .sort((a, b) => a.order - b.order);
       return {
         id: modIdStr,
         title: mod.title,
@@ -210,10 +286,10 @@ export class LearningService {
 
   /**
    * GET /courses/:id/resources
-   * Returns all downloadable resources for the course.
+   * Returns all downloadable resources for published lessons in the enrolled course.
    */
   async getCourseResources(userId: string, courseIdOrSlug: string) {
-    const course = await this.findCourseByIdOrSlug(courseIdOrSlug);
+    const course = await this.findPublishedCourseByIdOrSlug(courseIdOrSlug);
     const hasAccess = await this.checkCourseAccess(userId, course._id as Types.ObjectId);
 
     if (!hasAccess) {
@@ -225,6 +301,7 @@ export class LearningService {
 
     const lessons = await this.lessonModel.find({
       courseId: course._id,
+      status: LESSON_STATUSES.PUBLISHED,
       $or: [{ type: LESSON_TYPES.RESOURCE }, { 'resource.resources.0': { $exists: true } }],
     });
 
@@ -246,14 +323,14 @@ export class LearningService {
 
   /**
    * GET /courses/continue
-   * Returns the learner's most recently accessed unfinished lesson.
+   * Returns the learner's most recently accessed unfinished published lesson.
    */
   async getContinueLesson(userId: string, courseIdOrSlug?: string) {
     const uId = new Types.ObjectId(userId);
 
     let targetCourseId: Types.ObjectId | undefined;
     if (courseIdOrSlug) {
-      const course = await this.findCourseByIdOrSlug(courseIdOrSlug);
+      const course = await this.findPublishedCourseByIdOrSlug(courseIdOrSlug);
       targetCourseId = course._id as Types.ObjectId;
     }
 
@@ -273,16 +350,36 @@ export class LearningService {
       return null;
     }
 
-    // Find all lessons for this course
+    const course = await this.courseModel.findOne({
+      _id: activeEnrollment.courseId,
+      status: COURSE_STATUSES.PUBLISHED,
+    });
+    if (!course) {
+      return null;
+    }
+
     const lessons = await this.lessonModel
-      .find({ courseId: activeEnrollment.courseId })
-      .sort({ moduleId: 1, order: 1 });
+      .find({ courseId: activeEnrollment.courseId, status: LESSON_STATUSES.PUBLISHED })
+      .sort({ order: 1 });
 
     if (lessons.length === 0) {
       return null;
     }
 
-    // Check user's lesson progress
+    // Order lessons by course module order then lesson order
+    const moduleOrderMap = new Map<string, number>();
+    for (const mod of course.modules || []) {
+      if (mod._id) {
+        moduleOrderMap.set(mod._id.toString(), mod.order);
+      }
+    }
+    const orderedLessons = [...lessons].sort((a, b) => {
+      const modA = moduleOrderMap.get(a.moduleId.toString()) ?? Number.MAX_SAFE_INTEGER;
+      const modB = moduleOrderMap.get(b.moduleId.toString()) ?? Number.MAX_SAFE_INTEGER;
+      if (modA !== modB) return modA - modB;
+      return a.order - b.order;
+    });
+
     const progressList = await this.lessonProgressModel.find({
       userId: uId,
       courseId: activeEnrollment.courseId,
@@ -293,11 +390,10 @@ export class LearningService {
         .map((p) => p.lessonId.toString()),
     );
 
-    // If lastLessonId is unfinished, return it
     if (activeEnrollment.progress.lastLessonId) {
       const lastId = activeEnrollment.progress.lastLessonId.toString();
       if (!completedLessonIds.has(lastId)) {
-        const lastLesson = lessons.find((l) => l._id.toString() === lastId);
+        const lastLesson = orderedLessons.find((l) => l._id.toString() === lastId);
         if (lastLesson) {
           const prog = progressList.find((p) => p.lessonId.toString() === lastId);
           return {
@@ -309,8 +405,7 @@ export class LearningService {
       }
     }
 
-    // Otherwise find the first uncompleted lesson in order
-    const nextUncompleted = lessons.find((l) => !completedLessonIds.has(l._id.toString()));
+    const nextUncompleted = orderedLessons.find((l) => !completedLessonIds.has(l._id.toString()));
     if (nextUncompleted) {
       const prog = progressList.find(
         (p) => p.lessonId.toString() === nextUncompleted._id.toString(),
@@ -322,36 +417,23 @@ export class LearningService {
       };
     }
 
-    // If all completed, return first lesson
     return {
       courseId: activeEnrollment.courseId,
-      lesson: lessons[0],
+      lesson: orderedLessons[0],
       progress:
-        progressList.find((p) => p.lessonId.toString() === lessons[0]._id.toString()) || null,
+        progressList.find((p) => p.lessonId.toString() === orderedLessons[0]._id.toString()) ||
+        null,
     };
   }
 
   /**
    * GET /lessons/:id
-   * Lesson access gate: checks if user has access (free preview or active enrollment).
+   * Lesson access gate: requires enrollment unless isFreePreview is true.
+   * For quiz lessons, attaches sanitized PublicQuizDto (no correct answers or explanations).
    */
   async getLesson(userId: string, lessonId: string) {
-    if (!Types.ObjectId.isValid(lessonId)) {
-      throw new NotFoundException({
-        code: ERROR_CODES.NOT_FOUND,
-        message: 'Invalid lesson ID',
-      });
-    }
+    const lesson = await this.findPublishedLessonById(lessonId);
 
-    const lesson = await this.lessonModel.findById(lessonId);
-    if (!lesson) {
-      throw new NotFoundException({
-        code: ERROR_CODES.NOT_FOUND,
-        message: 'Lesson not found',
-      });
-    }
-
-    // Access check: Free preview grants access without enrollment
     if (!lesson.isFreePreview) {
       const hasAccess = await this.checkCourseAccess(userId, lesson.courseId);
       if (!hasAccess) {
@@ -362,15 +444,40 @@ export class LearningService {
       }
     }
 
-    // Get learner's progress on this lesson
     const progress = await this.lessonProgressModel.findOne({
       userId: new Types.ObjectId(userId),
       lessonId: lesson._id,
     });
 
+    let quiz: PublicQuizDto | null = null;
+    if (lesson.type === LESSON_TYPES.QUIZ && lesson.quiz?.quizId) {
+      const quizDoc = await this.quizModel.findOne({
+        _id: lesson.quiz.quizId,
+        status: QUIZ_STATUSES.PUBLISHED,
+      });
+      if (quizDoc && (!quizDoc.lessonId || quizDoc.lessonId.toString() === lesson._id.toString())) {
+        quiz = this.quizService
+          ? this.quizService.toPublicQuizDto(quizDoc)
+          : {
+              id: quizDoc._id.toString(),
+              title: quizDoc.title,
+              kind: quizDoc.kind,
+              passingScorePercent: quizDoc.passingScorePercent,
+              questionCount: quizDoc.questions.length,
+              questions: quizDoc.questions.map((q) => ({
+                id: q.id,
+                text: q.text,
+                type: q.type,
+                options: q.options.map((o) => ({ id: o.id, text: o.text })),
+              })),
+            };
+      }
+    }
+
     return {
       lesson,
       progress: progress || null,
+      ...(quiz ? { quiz } : {}),
     };
   }
 
@@ -379,20 +486,7 @@ export class LearningService {
    * Access check + signed Mux playback token generation.
    */
   async getPlaybackToken(userId: string, lessonId: string): Promise<PlaybackTokenResponseDto> {
-    if (!Types.ObjectId.isValid(lessonId)) {
-      throw new NotFoundException({
-        code: ERROR_CODES.NOT_FOUND,
-        message: 'Invalid lesson ID',
-      });
-    }
-
-    const lesson = await this.lessonModel.findById(lessonId);
-    if (!lesson) {
-      throw new NotFoundException({
-        code: ERROR_CODES.NOT_FOUND,
-        message: 'Lesson not found',
-      });
-    }
+    const lesson = await this.findPublishedLessonById(lessonId);
 
     if (lesson.type !== LESSON_TYPES.VIDEO) {
       throw new BadRequestException({
@@ -409,7 +503,6 @@ export class LearningService {
       });
     }
 
-    // Access Gate
     if (!lesson.isFreePreview) {
       const hasAccess = await this.checkCourseAccess(userId, lesson.courseId);
       if (!hasAccess) {
@@ -430,25 +523,23 @@ export class LearningService {
 
   /**
    * POST /lessons/:id/progress
-   * Updates lesson progress, recalculates course completion percentage.
+   * Updates lesson progress and recalculates course completion percentage across published required lessons.
    */
-  async updateProgress(userId: string, lessonId: string, dto: LessonProgressUpdateDto) {
-    if (!Types.ObjectId.isValid(lessonId)) {
-      throw new NotFoundException({
-        code: ERROR_CODES.NOT_FOUND,
-        message: 'Invalid lesson ID',
+  async updateProgress(
+    userId: string,
+    lessonId: string,
+    dto: LessonProgressUpdateDto,
+    internal?: { quizScore?: number; bypassQuizGuard?: boolean },
+  ) {
+    const lesson = await this.findPublishedLessonById(lessonId);
+
+    if (lesson.type === LESSON_TYPES.QUIZ && !internal?.bypassQuizGuard) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_FAILED,
+        message: 'Quiz lessons must be updated by submitting quiz answers.',
       });
     }
 
-    const lesson = await this.lessonModel.findById(lessonId);
-    if (!lesson) {
-      throw new NotFoundException({
-        code: ERROR_CODES.NOT_FOUND,
-        message: 'Lesson not found',
-      });
-    }
-
-    // Access Check: free preview lessons can track progress, but paid non-preview require enrollment
     if (!lesson.isFreePreview) {
       const hasAccess = await this.checkCourseAccess(userId, lesson.courseId);
       if (!hasAccess) {
@@ -463,40 +554,60 @@ export class LearningService {
     const lId = lesson._id as Types.ObjectId;
     const cId = lesson.courseId;
 
-    const newStatus: LessonProgressStatus = dto.completed
+    const existingProgress = await this.lessonProgressModel.findOne({
+      userId: uId,
+      lessonId: lId,
+    });
+    const wasCompleted = existingProgress?.status === LESSON_PROGRESS_STATUSES.COMPLETED;
+    const isCompleted = wasCompleted || dto.completed;
+    const newStatus: LessonProgressStatus = isCompleted
       ? LESSON_PROGRESS_STATUSES.COMPLETED
       : LESSON_PROGRESS_STATUSES.IN_PROGRESS;
+    const nextWatchedSec = Math.max(existingProgress?.watchedSec ?? 0, dto.watchedSec);
+    const nextPercent = Math.min(
+      100,
+      Math.max(
+        existingProgress?.percent ?? 0,
+        dto.percent,
+        dto.completed && !internal?.bypassQuizGuard ? 100 : 0,
+      ),
+    );
+    const completedAt =
+      wasCompleted && existingProgress?.completedAt
+        ? existingProgress.completedAt
+        : isCompleted
+          ? new Date()
+          : undefined;
 
-    // Upsert lesson progress
     const progress = await this.lessonProgressModel.findOneAndUpdate(
       { userId: uId, lessonId: lId },
       {
         $set: {
           courseId: cId,
           status: newStatus,
-          watchedSec: dto.watchedSec,
-          percent: dto.percent,
+          watchedSec: nextWatchedSec,
+          percent: nextPercent,
           lastEventAt: new Date(),
-          ...(dto.completed ? { completedAt: new Date() } : {}),
+          ...(internal?.quizScore !== undefined ? { quizScore: internal.quizScore } : {}),
+          ...(completedAt ? { completedAt } : {}),
         },
       },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     );
 
-    // Update enrollment progress metrics if enrollment exists
     const enrollment = await this.enrollmentModel.findOne({
       userId: uId,
       courseId: cId,
+      status: { $in: [ENROLLMENT_STATUSES.ACTIVE, ENROLLMENT_STATUSES.COMPLETED] },
     });
 
     if (enrollment) {
-      // Count total required lessons for this course
       const totalRequired = await this.lessonModel.countDocuments({
         courseId: cId,
         isRequired: true,
+        status: LESSON_STATUSES.PUBLISHED,
       });
 
-      // Find all completed required lessons for this user
       const completedProgress = await this.lessonProgressModel.find({
         userId: uId,
         courseId: cId,
@@ -508,6 +619,7 @@ export class LearningService {
         _id: { $in: completedLessonIds },
         courseId: cId,
         isRequired: true,
+        status: LESSON_STATUSES.PUBLISHED,
       });
 
       const percent =
@@ -539,21 +651,116 @@ export class LearningService {
 
   /**
    * POST /lessons/:id/quiz/submit
-   * Submits quiz answers, grades and marks lesson completed if score >= 80%.
+   * Grades submitted answers strictly on the backend against the lesson's bound Quiz,
+   * persists the quiz attempt, and updates lesson & enrollment progress.
    */
-  async submitLessonQuiz(userId: string, lessonId: string, score: number) {
-    if (score < 0 || score > 100) {
+  async submitLessonQuiz(userId: string, lessonId: string, dto: SubmitLessonQuizDto, tz?: string) {
+    const lesson = await this.findPublishedLessonById(lessonId);
+
+    if (lesson.type !== LESSON_TYPES.QUIZ) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_FAILED,
-        message: 'Score must be between 0 and 100',
+        message: 'Quiz submission is only valid for quiz lessons',
       });
     }
 
-    const isPassed = score >= 80;
-    return this.updateProgress(userId, lessonId, {
-      watchedSec: 0,
-      percent: score,
-      completed: isPassed,
+    if (!lesson.quiz?.quizId) {
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'No quiz configured for this lesson',
+      });
+    }
+
+    if (!lesson.isFreePreview) {
+      const hasAccess = await this.checkCourseAccess(userId, lesson.courseId);
+      if (!hasAccess) {
+        throw new ForbiddenException({
+          code: ERROR_CODES.ENROLLMENT_REQUIRED,
+          message: 'Enrollment required to submit lesson quiz',
+        });
+      }
+    }
+
+    const boundQuizId = lesson.quiz.quizId.toString();
+    if (dto.quizId && dto.quizId !== boundQuizId) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Quiz does not belong to this lesson',
+      });
+    }
+
+    const quiz = await this.quizModel.findOne({
+      _id: lesson.quiz.quizId,
+      status: QUIZ_STATUSES.PUBLISHED,
     });
+    if (!quiz) {
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Quiz not found or is not published',
+      });
+    }
+
+    if (quiz.lessonId && quiz.lessonId.toString() !== lesson._id.toString()) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Quiz does not belong to this lesson',
+      });
+    }
+
+    if (!this.quizService) {
+      throw new Error('QuizService is required to grade lesson quizzes');
+    }
+
+    const graded = await this.quizService.evaluateAndPersistAttempt(
+      userId,
+      quiz,
+      { answers: dto.answers },
+      tz,
+      { strictAnswers: true },
+    );
+
+    const existingProgress = await this.lessonProgressModel.findOne({
+      userId: new Types.ObjectId(userId),
+      lessonId: lesson._id,
+    });
+    const alreadyCompleted = existingProgress?.status === LESSON_PROGRESS_STATUSES.COMPLETED;
+
+    const progressUpdate = await this.updateProgress(
+      userId,
+      lessonId,
+      {
+        watchedSec: existingProgress?.watchedSec ?? 0,
+        percent: Math.max(existingProgress?.percent ?? 0, graded.score),
+        completed: alreadyCompleted || graded.passed,
+      },
+      { quizScore: graded.score, bypassQuizGuard: true },
+    );
+
+    const sanitizedQuestionsResult = graded.questionsResult.map((q) => ({
+      questionId: q.questionId,
+      questionText: q.questionText,
+      type: q.type,
+      selectedOptionIds: q.selectedOptionIds,
+      isCorrect: q.isCorrect,
+      explanation: q.explanation,
+      ...(graded.passed ? { correctOptionIds: q.correctOptionIds } : {}),
+    }));
+
+    return {
+      attemptId: graded.attemptId,
+      quizId: graded.quizId,
+      quizTitle: graded.quizTitle,
+      score: graded.score,
+      passed: graded.passed,
+      passingScorePercent: graded.passingScorePercent,
+      pointsAwarded: graded.pointsAwarded,
+      totalQuestions: graded.totalQuestions,
+      correctQuestions: graded.correctQuestions,
+      questionsResult: sanitizedQuestionsResult,
+      completedAt: graded.completedAt,
+      progress: progressUpdate.progress,
+      enrollmentProgress: progressUpdate.enrollmentProgress,
+      courseCompleted: progressUpdate.courseCompleted,
+    };
   }
 }

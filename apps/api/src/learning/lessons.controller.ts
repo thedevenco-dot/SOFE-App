@@ -1,14 +1,25 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
-import { lessonProgressUpdateSchema, PlaybackTokenResponseDto } from '@sofe/shared';
+import {
+  lessonProgressUpdateSchema,
+  PlaybackTokenResponseDto,
+  submitQuizAttemptSchema,
+  type LessonProgressUpdate,
+} from '@sofe/shared';
 import { Auth, CurrentUser } from '../common/decorators';
+import { RateLimit } from '../common/decorators/rate-limit.decorator';
+import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { UserDocument } from '../database/schemas/user.schema';
 import { LearningService } from './learning.service';
 
-const quizSubmitSchema = z.object({
-  score: z.number().min(0).max(100),
-});
+export const submitLessonQuizBodySchema = submitQuizAttemptSchema
+  .extend({
+    quizId: z.string().min(1).optional(),
+  })
+  .strict();
+
+export type SubmitLessonQuizBodyDto = z.infer<typeof submitLessonQuizBodySchema>;
 
 @ApiTags('Learner Lessons')
 @Controller('lessons')
@@ -45,26 +56,27 @@ export class LessonsController {
   async updateProgress(
     @CurrentUser() user: UserDocument,
     @Param('id') lessonId: string,
-    @Body() body: unknown,
+    @Body(new ZodValidationPipe(lessonProgressUpdateSchema)) body: LessonProgressUpdate,
   ) {
-    const parsed = lessonProgressUpdateSchema.parse(body);
-    const data = await this.learningService.updateProgress(user._id.toString(), lessonId, parsed);
+    const data = await this.learningService.updateProgress(user._id.toString(), lessonId, body);
     return { data };
   }
 
+  @RateLimit({ limit: 15, ttl: 60_000, userScoped: true, ipLimit: 60 })
   @Post(':id/quiz/submit')
-  @ApiOperation({ summary: 'Submit quiz score for quiz lesson' })
-  @ApiResponse({ status: 200, description: 'Graded quiz attempt' })
+  @ApiOperation({ summary: 'Submit quiz answers for server-side grading on a quiz lesson' })
+  @ApiResponse({ status: 200, description: 'Graded quiz attempt and updated lesson progress' })
   async submitQuiz(
     @CurrentUser() user: UserDocument,
     @Param('id') lessonId: string,
-    @Body() body: unknown,
+    @Body(new ZodValidationPipe(submitLessonQuizBodySchema)) body: SubmitLessonQuizBodyDto,
+    @Query('tz') tz?: string,
   ) {
-    const parsed = quizSubmitSchema.parse(body);
     const data = await this.learningService.submitLessonQuiz(
       user._id.toString(),
       lessonId,
-      parsed.score,
+      body,
+      tz,
     );
     return { data };
   }

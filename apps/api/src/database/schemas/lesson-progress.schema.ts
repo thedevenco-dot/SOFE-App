@@ -44,3 +44,4 @@ export const LessonProgressSchema = SchemaFactory.createForClass(LessonProgress)
 // Unique compound index: One progress entry per user per lesson
 LessonProgressSchema.index({ userId: 1, lessonId: 1 }, { unique: true });
 LessonProgressSchema.index({ userId: 1, courseId: 1 });
+LessonProgressSchema.index({ userId: 1, courseId: 1, status: 1 });

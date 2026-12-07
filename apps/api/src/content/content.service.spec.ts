@@ -13,6 +13,16 @@ describe('ContentService (Public Content Engine - T2.9)', () => {
   const validAuthorId = new Types.ObjectId().toHexString();
   const validBookId = new Types.ObjectId().toHexString();
   const validVideoId = new Types.ObjectId().toHexString();
+  const validInstructorId = new Types.ObjectId().toHexString();
+
+  const populatedInstructor = {
+    _id: validInstructorId,
+    name: 'Ananya Rao',
+    title: 'Managing Partner',
+    bio: 'Built two fintech startups.',
+    avatarUrl: 'https://example.com/ananya.jpg',
+    links: ['https://example.com'],
+  };
 
   const mockCourse = {
     _id: validCourseId,
@@ -21,9 +31,9 @@ describe('ContentService (Public Content Engine - T2.9)', () => {
     subtitle: 'Step by step guide',
     status: 'published',
     level: 'beginner',
-    pricing: { isFree: true, priceInr: 0 },
+    priceInr: 0,
     categoryId: new Types.ObjectId(validCategoryId),
-    instructors: [new Types.ObjectId()],
+    instructorIds: [populatedInstructor],
     modules: [
       {
         id: 'mod-1',
@@ -37,6 +47,8 @@ describe('ContentService (Public Content Engine - T2.9)', () => {
       title: 'Founders Bootcamp: 0 to 1',
       slug: 'founders-bootcamp-0-to-1',
       status: 'published',
+      priceInr: 0,
+      instructorIds: [populatedInstructor],
     }),
   };
 
@@ -281,6 +293,337 @@ describe('ContentService (Public Content Engine - T2.9)', () => {
     });
   });
 
+  describe('Catalog Contract Fixes (Phase 1.1)', () => {
+    const setupCourseListMocks = (items: unknown[]) => {
+      const execMock = jest.fn().mockResolvedValue(items);
+      const limitMock = jest.fn().mockReturnValue({ exec: execMock });
+      const sortMock = jest.fn().mockReturnValue({ limit: limitMock });
+      const populateInstructors = jest.fn().mockReturnValue({ sort: sortMock });
+      const populateCategory = jest.fn().mockReturnValue({ populate: populateInstructors });
+
+      courseModelMock.find.mockReturnValue({ populate: populateCategory });
+      courseModelMock.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(items.length),
+      });
+      return { populateCategory, populateInstructors };
+    };
+
+    const setupArticleListMocks = (items: unknown[]) => {
+      const execMock = jest.fn().mockResolvedValue(items);
+      const limitMock = jest.fn().mockReturnValue({ exec: execMock });
+      const sortMock = jest.fn().mockReturnValue({ limit: limitMock });
+      const pop3 = jest.fn().mockReturnValue({ sort: sortMock });
+      const pop2 = jest.fn().mockReturnValue({ populate: pop3 });
+      const pop1 = jest.fn().mockReturnValue({ populate: pop2 });
+
+      articleModelMock.find.mockReturnValue({ populate: pop1 });
+      articleModelMock.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(items.length),
+      });
+    };
+
+    const setupBookListMocks = (items: unknown[]) => {
+      const execMock = jest.fn().mockResolvedValue(items);
+      const limitMock = jest.fn().mockReturnValue({ exec: execMock });
+      const sortMock = jest.fn().mockReturnValue({ limit: limitMock });
+      const pop1 = jest.fn().mockReturnValue({ sort: sortMock });
+
+      bookModelMock.find.mockReturnValue({ populate: pop1 });
+      bookModelMock.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(items.length),
+      });
+    };
+
+    it('1. course list populates instructorIds and returns populated instructors', async () => {
+      const { populateCategory, populateInstructors } = setupCourseListMocks([mockCourse]);
+
+      const res = await service.listCourses({ limit: 10 });
+
+      expect(populateCategory).toHaveBeenCalledWith('categoryId', 'name slug iconUrl');
+      expect(populateInstructors).toHaveBeenCalledWith('instructorIds', 'name title avatarUrl');
+      expect(res.data).toHaveLength(1);
+      expect(res.data[0].instructorIds).toEqual([populatedInstructor]);
+    });
+
+    it('2. course detail populates instructorIds and returns correct instructor data', async () => {
+      const populateInstructors = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue(mockCourse),
+      });
+      const populateCategory = jest.fn().mockReturnValue({
+        populate: populateInstructors,
+      });
+      courseModelMock.findOne.mockReturnValue({ populate: populateCategory });
+      lessonModelMock.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([mockLesson]),
+          }),
+        }),
+      });
+
+      const res = await service.getCourseBySlug('founders-bootcamp-0-to-1');
+
+      expect(populateCategory).toHaveBeenCalledWith('categoryId', 'name slug iconUrl');
+      expect(populateInstructors).toHaveBeenCalledWith(
+        'instructorIds',
+        'name title bio avatarUrl links',
+      );
+      expect(res.instructorIds).toEqual([populatedInstructor]);
+    });
+
+    it('3. free course filter queries root priceInr === 0 without pricing subdocument', async () => {
+      setupCourseListMocks([mockCourse]);
+
+      const res = await service.listCourses({ limit: 10, price: 'free' });
+
+      const queryFilter = courseModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      expect(queryFilter).toEqual({
+        status: 'published',
+        priceInr: 0,
+      });
+      expect(queryFilter['pricing.isFree']).toBeUndefined();
+      expect(queryFilter['pricing.priceInr']).toBeUndefined();
+      expect(queryFilter.$or).toBeUndefined();
+      expect(res.data[0].priceInr).toBe(0);
+    });
+
+    it('4. paid course filter queries root priceInr > 0 without pricing subdocument', async () => {
+      const paidCourse = {
+        ...mockCourse,
+        priceInr: 2999,
+        toObject: jest.fn().mockReturnValue({
+          _id: validCourseId,
+          title: 'Paid Growth Track',
+          slug: 'paid-growth-track',
+          status: 'published',
+          priceInr: 2999,
+          instructorIds: [populatedInstructor],
+        }),
+      };
+      setupCourseListMocks([paidCourse]);
+
+      const res = await service.listCourses({ limit: 10, price: 'paid' });
+
+      const queryFilter = courseModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      expect(queryFilter).toEqual({
+        status: 'published',
+        priceInr: { $gt: 0 },
+      });
+      expect(queryFilter['pricing.isFree']).toBeUndefined();
+      expect(queryFilter['pricing.priceInr']).toBeUndefined();
+      expect(res.data[0].priceInr).toBe(2999);
+    });
+
+    it('5. search and cursor filters work together in listCourses, listArticles, and listBooks', async () => {
+      const cursor = encodeCursor({ _id: validCourseId, createdAt: '2026-10-20T10:00:00.000Z' });
+
+      setupCourseListMocks([mockCourse]);
+      await service.listCourses({ limit: 10, q: 'Bootcamp', cursor });
+      const courseFilter = courseModelMock.find.mock.calls[0][0] as {
+        status: string;
+        $and?: Array<{ $or: unknown[] }>;
+        $or?: unknown;
+      };
+      expect(courseFilter.status).toBe('published');
+      expect(courseFilter.$or).toBeUndefined();
+      expect(courseFilter.$and).toHaveLength(2);
+      expect(courseFilter.$and?.[0].$or).toHaveLength(3);
+      expect(courseFilter.$and?.[1].$or).toHaveLength(2);
+
+      setupArticleListMocks([mockArticle]);
+      await service.listArticles({ limit: 10, q: 'SAFE', cursor });
+      const articleFilter = articleModelMock.find.mock.calls[0][0] as {
+        status: string;
+        $and?: Array<{ $or: unknown[] }>;
+        $or?: unknown;
+      };
+      expect(articleFilter.status).toBe('published');
+      expect(articleFilter.$or).toBeUndefined();
+      expect(articleFilter.$and).toHaveLength(2);
+
+      setupBookListMocks([mockBook]);
+      await service.listBooks({ limit: 10, q: 'Thiel', cursor });
+      const bookFilter = bookModelMock.find.mock.calls[0][0] as {
+        status: string;
+        $and?: Array<{ $or: unknown[] }>;
+        $or?: unknown;
+      };
+      expect(bookFilter.status).toBe('published');
+      expect(bookFilter.$or).toBeUndefined();
+      expect(bookFilter.$and).toHaveLength(2);
+    });
+
+    it('6. topic and search filters work together without overwriting in listArticles', async () => {
+      setupArticleListMocks([mockArticle]);
+
+      await service.listArticles({ limit: 10, topic: validTopicId, q: 'SAFE' });
+
+      const queryFilter = articleModelMock.find.mock.calls[0][0] as {
+        status: string;
+        $and?: Array<{ $or: Array<Record<string, unknown>> }>;
+        $or?: unknown;
+      };
+      expect(queryFilter.status).toBe('published');
+      expect(queryFilter.$or).toBeUndefined();
+      expect(queryFilter.$and).toHaveLength(2);
+      expect(queryFilter.$and?.[0].$or).toEqual([
+        { primaryTopicId: new Types.ObjectId(validTopicId) },
+        { topicIds: new Types.ObjectId(validTopicId) },
+      ]);
+      expect(Object.keys(queryFilter.$and?.[1].$or[0] || {})).toEqual(['title']);
+    });
+
+    it('7. multiple filters across courses, articles, and books do not overwrite one another', async () => {
+      const cursor = encodeCursor({ _id: validCourseId, createdAt: '2026-10-20T10:00:00.000Z' });
+
+      setupCourseListMocks([mockCourse]);
+      await service.listCourses({
+        limit: 10,
+        category: validCategoryId,
+        level: 'intermediate',
+        price: 'paid',
+        q: 'scaling',
+        cursor,
+      });
+      const courseFilter = courseModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      expect(courseFilter.status).toBe('published');
+      expect(courseFilter.categoryId).toEqual(new Types.ObjectId(validCategoryId));
+      expect(courseFilter.level).toBe('intermediate');
+      expect(courseFilter.priceInr).toEqual({ $gt: 0 });
+      expect(courseFilter.$and as unknown[]).toHaveLength(2);
+
+      setupArticleListMocks([mockArticle]);
+      await service.listArticles({ limit: 10, topic: validTopicId, q: 'SAFE', cursor });
+      const articleFilter = articleModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      expect(articleFilter.status).toBe('published');
+      expect(articleFilter.$and as unknown[]).toHaveLength(3);
+
+      setupBookListMocks([mockBook]);
+      await service.listBooks({
+        limit: 10,
+        category: validCategoryId,
+        format: 'summary',
+        price: 'free',
+        q: 'Thiel',
+        cursor,
+      });
+      const bookFilter = bookModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      expect(bookFilter.status).toBe('published');
+      expect(bookFilter.categoryId).toEqual(new Types.ObjectId(validCategoryId));
+      expect(bookFilter.format).toBe('summary');
+      expect(bookFilter.isFree).toBe(true);
+      expect(bookFilter.$and as unknown[]).toHaveLength(2);
+    });
+
+    it('8. existing behaviour without optional filters remains unchanged', async () => {
+      setupCourseListMocks([mockCourse]);
+      await service.listCourses({});
+      expect(courseModelMock.find).toHaveBeenCalledWith({ status: 'published' });
+
+      setupArticleListMocks([mockArticle]);
+      await service.listArticles({});
+      expect(articleModelMock.find).toHaveBeenCalledWith({ status: 'published' });
+
+      setupBookListMocks([mockBook]);
+      await service.listBooks({});
+      expect(bookModelMock.find).toHaveBeenCalledWith({ status: 'published' });
+    });
+
+    it('9. meta.total uses active filters & search $or while excluding cursor bounds across all catalog endpoints', async () => {
+      const cursor = encodeCursor({
+        _id: new Types.ObjectId(),
+        createdAt: new Date('2026-11-01T00:00:00.000Z'),
+      });
+
+      setupCourseListMocks([mockCourse]);
+      await service.listCourses({
+        limit: 5,
+        category: validCategoryId,
+        level: 'beginner',
+        price: 'free',
+        q: 'seed',
+        cursor,
+      });
+      const courseFindFilter = courseModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      const courseCountFilter = courseModelMock.countDocuments.mock.calls[0][0] as Record<
+        string,
+        unknown
+      >;
+      expect(courseFindFilter.$and as unknown[]).toHaveLength(2);
+      expect(courseCountFilter.status).toBe('published');
+      expect(courseCountFilter.categoryId).toEqual(new Types.ObjectId(validCategoryId));
+      expect(courseCountFilter.level).toBe('beginner');
+      expect(courseCountFilter.priceInr).toBe(0);
+      expect(courseCountFilter.$and).toBeUndefined();
+      expect(Array.isArray(courseCountFilter.$or)).toBe(true);
+
+      setupArticleListMocks([mockArticle]);
+      await service.listArticles({ limit: 5, topic: validTopicId, q: 'SAFE', cursor });
+      const articleFindFilter = articleModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      const articleCountFilter = articleModelMock.countDocuments.mock.calls[0][0] as Record<
+        string,
+        unknown
+      >;
+      expect(articleFindFilter.$and as unknown[]).toHaveLength(3);
+      expect(articleCountFilter.status).toBe('published');
+      expect(articleCountFilter.$and as unknown[]).toHaveLength(2);
+
+      setupBookListMocks([mockBook]);
+      await service.listBooks({
+        limit: 5,
+        category: validCategoryId,
+        format: 'summary',
+        price: 'paid',
+        q: 'Thiel',
+        cursor,
+      });
+      const bookFindFilter = bookModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      const bookCountFilter = bookModelMock.countDocuments.mock.calls[0][0] as Record<
+        string,
+        unknown
+      >;
+      expect(bookFindFilter.$and as unknown[]).toHaveLength(2);
+      expect(bookCountFilter).toMatchObject({
+        status: 'published',
+        categoryId: new Types.ObjectId(validCategoryId),
+        format: 'summary',
+        isFree: false,
+      });
+      expect(bookCountFilter.$and).toBeUndefined();
+      expect(Array.isArray(bookCountFilter.$or)).toBe(true);
+
+      videoModelMock.find.mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([mockVideo]) }),
+          }),
+        }),
+      });
+      videoModelMock.countDocuments.mockReturnValue({ exec: jest.fn().mockResolvedValue(4) });
+      const videoRes = await service.listVideos({
+        limit: 5,
+        topic: validTopicId,
+        price: 'free',
+        q: 'pitch',
+        cursor,
+      });
+      const videoFindFilter = videoModelMock.find.mock.calls[0][0] as Record<string, unknown>;
+      const videoCountFilter = videoModelMock.countDocuments.mock.calls[0][0] as Record<
+        string,
+        unknown
+      >;
+      expect(videoFindFilter.$and as unknown[]).toHaveLength(2);
+      expect(videoCountFilter).toMatchObject({
+        status: 'published',
+        topicIds: { $in: [new Types.ObjectId(validTopicId)] },
+        isFree: true,
+      });
+      expect(videoCountFilter.$and).toBeUndefined();
+      expect(Array.isArray(videoCountFilter.$or)).toBe(true);
+      expect(videoRes.meta.total).toBe(4);
+    });
+  });
+
   describe('Articles, Topics & Authors', () => {
     it('should list only published articles and populate topics and author', async () => {
       const execMock = jest.fn().mockResolvedValue([mockArticle]);
@@ -447,11 +790,14 @@ describe('ContentService (Public Content Engine - T2.9)', () => {
         }),
       });
 
+      const coursePopInstructors = jest.fn().mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          limit: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([mockCourse]) }),
+        }),
+      });
       courseModelMock.find.mockReturnValue({
         populate: jest.fn().mockReturnValue({
-          sort: jest.fn().mockReturnValue({
-            limit: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([mockCourse]) }),
-          }),
+          populate: coursePopInstructors,
         }),
       });
       articleModelMock.find.mockReturnValue(makeSearchChain([mockArticle]));
@@ -471,8 +817,10 @@ describe('ContentService (Public Content Engine - T2.9)', () => {
       });
 
       const res = await service.search({ q: 'startup' });
+      expect(coursePopInstructors).toHaveBeenCalledWith('instructorIds', 'name title avatarUrl');
       expect(res.meta.total).toBe(4);
       expect(res.data.courses).toHaveLength(1);
+      expect(res.data.courses?.[0].instructorIds).toEqual([populatedInstructor]);
       expect(res.data.articles).toHaveLength(1);
       expect(res.data.books).toHaveLength(1);
       expect(res.data.videos).toHaveLength(1);

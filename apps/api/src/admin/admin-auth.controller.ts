@@ -14,6 +14,7 @@ import { adminSessionSchema, adminVerify2faBodySchema, ERROR_CODES } from '@sofe
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { Public } from '../common/decorators/public.decorator';
 import { AdminAuth } from '../common/decorators/admin-auth.decorator';
+import { RateLimit } from '../common/decorators/rate-limit.decorator';
 import { CurrentAdmin } from '../common/decorators/current-admin.decorator';
 import { AdminUserDocument } from '../database/schemas/admin-user.schema';
 import { AdminAuthService } from './admin-auth.service';
@@ -33,6 +34,7 @@ export class AdminAuthController {
   constructor(private readonly adminAuthService: AdminAuthService) {}
 
   @Public()
+  @RateLimit({ limit: 10, ttl: 60_000 })
   @Post('auth/session')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Create or load admin session from Firebase token' })
@@ -56,6 +58,7 @@ export class AdminAuthController {
   }
 
   @Public()
+  @RateLimit({ limit: 10, ttl: 60_000 })
   @Post('auth/2fa/setup')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Setup TOTP 2FA for an admin account' })
@@ -78,6 +81,7 @@ export class AdminAuthController {
   }
 
   @Public()
+  @RateLimit({ limit: 10, ttl: 60_000 })
   @Post('auth/2fa/verify')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Verify TOTP 2FA code and obtain admin session token' })

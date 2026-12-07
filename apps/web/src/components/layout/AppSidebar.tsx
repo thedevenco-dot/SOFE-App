@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation';
 import {
   Home,
   Compass,
-  BookOpen,
+  Bell,
   FileText,
   Library,
   User,
@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Flame,
+  HelpCircle,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
@@ -37,28 +38,36 @@ export function AppSidebar({
   const pathname = usePathname();
   const { user, sofeUser, isAuthenticated, signOut } = useAuth();
 
-  const navItems = [
+  const navItems: Array<{
+    group: string;
+    items: Array<{
+      label: string;
+      href: string;
+      icon: React.ComponentType<{ size?: number; color?: string }>;
+      active?: boolean;
+      badge?: string;
+    }>;
+  }> = [
     {
       group: 'Operating System',
       items: [
         {
-          label: 'Home',
+          label: isAuthenticated ? 'Dashboard' : 'Home',
           href: isAuthenticated ? '/dashboard' : '/',
           icon: Home,
           active: pathname === '/' || pathname === '/dashboard',
         },
         {
-          label: 'Learn',
+          label: 'Courses',
           href: '/courses',
           icon: Compass,
           active: pathname?.startsWith('/courses'),
         },
         {
-          label: 'Practice',
-          href: '/learn/zero-to-one-foundations/les-1',
-          icon: BookOpen,
-          active: pathname?.startsWith('/learn'),
-          badge: 'Live',
+          label: 'Quizzes',
+          href: '/quizzes',
+          icon: HelpCircle,
+          active: pathname?.startsWith('/quizzes'),
         },
       ],
     },
@@ -88,6 +97,16 @@ export function AppSidebar({
           icon: Search,
           active: pathname === '/search',
         },
+        ...(isAuthenticated
+          ? [
+              {
+                label: 'Notifications',
+                href: '/notifications',
+                icon: Bell,
+                active: pathname === '/notifications',
+              },
+            ]
+          : []),
         {
           label: 'Profile',
           href: '/profile',
@@ -97,6 +116,12 @@ export function AppSidebar({
       ],
     },
   ];
+
+  const displayName = sofeUser?.name || user?.displayName || user?.email || 'Founder';
+  const avatarInitial = displayName[0]?.toUpperCase() || 'F';
+  const accountSubtitle =
+    sofeUser?.headline || sofeUser?.email || sofeUser?.phone || 'SOFE Learner';
+  const hasRealStreak = isAuthenticated && typeof sofeUser?.streak?.current === 'number';
 
   const sidebarContent = (
     <div
@@ -296,8 +321,8 @@ export function AppSidebar({
         ))}
       </div>
 
-      {/* Daily Streak / Learning Habit Card (When Expanded) */}
-      {!isCollapsed && (
+      {/* Real Authenticated Streak Card (Only when authenticated & backend streak exists) */}
+      {!isCollapsed && hasRealStreak && (
         <div style={{ padding: '0 12px 16px' }}>
           <div
             style={{
@@ -327,10 +352,12 @@ export function AppSidebar({
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
               <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-cream)' }}>
-                12-Day Streak
+                {sofeUser?.streak?.current}-Day Streak
               </span>
               <span style={{ fontSize: '10px', color: 'var(--color-muted)' }}>
-                Daily Founder Habit Active
+                {typeof sofeUser?.pointsBalance === 'number'
+                  ? `${sofeUser.pointsBalance} Academy Points`
+                  : 'Verified Activity'}
               </span>
             </div>
           </div>
@@ -376,7 +403,7 @@ export function AppSidebar({
                 flexShrink: 0,
               }}
             >
-              {(user?.displayName || user?.email || user?.phoneNumber || 'F')[0].toUpperCase()}
+              {avatarInitial}
             </Link>
             {!isCollapsed && (
               <div
@@ -399,16 +426,18 @@ export function AppSidebar({
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  {user?.displayName || sofeUser?.name || 'Founder'}
+                  {displayName}
                 </Link>
                 <span
                   style={{
                     fontSize: '10px',
                     color: 'var(--color-muted)',
                     whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
                   }}
                 >
-                  Founder Cohort · Active
+                  {accountSubtitle}
                 </span>
               </div>
             )}

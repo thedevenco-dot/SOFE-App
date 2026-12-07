@@ -394,8 +394,48 @@ describe('HomeService (Task T3.1)', () => {
       expect(dashboard.todayPlan.items.length).toBeGreaterThanOrEqual(1);
       expect(dashboard.continueLearning?.lessonTitle).toBe('Problem-Solution Fit Matrix');
       expect(dashboard.continueLearning?.percent).toBe(45);
+      expect(dashboard.continueLearning?.courseTitle).toBeUndefined();
+      expect(dashboard.continueLearning?.moduleTitle).toBeUndefined();
       expect(dashboard.spotlightArticle?.title).toBe('Scaling from Zero: The Operator Blueprint');
-      expect(dashboard.streak.currentStreakDays).toBe(26);
+      expect(dashboard.user.cohortLabel).toBeUndefined();
+      expect(dashboard.streak.currentStreakDays).toBe(0);
+      expect(dashboard.streak.points).toBe(0);
+    });
+
+    it('returns null continueLearning when no active lesson exists and uses actual persisted streak and points', async () => {
+      mockLearningService.getContinueLesson.mockResolvedValueOnce(null);
+      const userModel = (service as unknown as { userModel: { findById: jest.Mock } }).userModel;
+      userModel.findById.mockResolvedValueOnce({
+        _id: new Types.ObjectId(mockUserId),
+        name: 'Aravind Sridhar',
+        streak: { current: 7, longest: 12 },
+        pointsBalance: 350,
+      });
+
+      const dashboard = await service.getHomeDashboard(mockUserId, 'Asia/Kolkata');
+
+      expect(dashboard.continueLearning).toBeNull();
+      expect(dashboard.streak).toEqual({
+        currentStreakDays: 7,
+        points: 350,
+      });
+    });
+
+    it('defaults missing streak and points to 0 instead of hardcoded fallback values', async () => {
+      mockLearningService.getContinueLesson.mockResolvedValueOnce(null);
+      const userModel = (service as unknown as { userModel: { findById: jest.Mock } }).userModel;
+      userModel.findById.mockResolvedValueOnce({
+        _id: new Types.ObjectId(mockUserId),
+        name: 'New Learner',
+      });
+
+      const dashboard = await service.getHomeDashboard(mockUserId, 'Asia/Kolkata');
+
+      expect(dashboard.streak).toEqual({
+        currentStreakDays: 0,
+        points: 0,
+      });
+      expect(dashboard.user.cohortLabel).toBeUndefined();
     });
   });
 });

@@ -95,7 +95,7 @@ export class Course {
   @Prop({ type: String, default: 'en' })
   language!: string;
 
-  @Prop({ type: [{ type: Types.ObjectId, ref: 'Instructor' }], default: [] })
+  @Prop({ type: [{ type: MongooseSchema.Types.ObjectId, ref: 'Instructor' }], default: [] })
   instructorIds!: Types.ObjectId[];
 
   @Prop({ type: Number, required: true, default: 0 })

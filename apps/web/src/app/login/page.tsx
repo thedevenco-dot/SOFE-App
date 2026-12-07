@@ -1,27 +1,34 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
-import { ShieldCheck, RefreshCw, AlertCircle, ArrowRight } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ShieldCheck, RefreshCw, AlertCircle, ArrowRight, LogOut } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { useAuth } from '../../lib/auth-context';
 import { SUPPORTED_COUNTRY_CODES, normalizePhoneNumber } from '../../lib/phone-utils';
+import { getSafeRedirectPath } from '../../lib/utils';
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = getSafeRedirectPath(searchParams?.get('next'), '/dashboard');
+
   const {
     user,
+    sofeUser,
     isAuthenticated,
+    isSuspended,
     sessionStatus,
     loading,
     error,
     sendPhoneOtp,
     signInWithGoogle,
     retrySession,
+    signOut,
   } = useAuth();
 
   const [authMethod, setAuthMethod] = useState<'phone' | 'google'>('phone');
@@ -30,12 +37,23 @@ export default function LoginPage() {
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Redirect to dashboard if authenticated with both Firebase and SOFE backend
+  const postAuthPath =
+    sofeUser && !sofeUser.onboardingCompletedAt && !isSuspended
+      ? nextPath && nextPath !== '/dashboard'
+        ? `/onboarding?next=${encodeURIComponent(nextPath)}`
+        : '/onboarding'
+      : nextPath;
+
+  // Redirect to onboarding (for incomplete active profiles) or destination once signed in
   useEffect(() => {
-    if (!loading && isAuthenticated && sessionStatus === 'authenticated') {
-      router.replace('/dashboard');
+    if (
+      !loading &&
+      isAuthenticated &&
+      (sessionStatus === 'authenticated' || sessionStatus === 'suspended')
+    ) {
+      router.replace(postAuthPath);
     }
-  }, [loading, isAuthenticated, sessionStatus, router]);
+  }, [loading, isAuthenticated, sessionStatus, router, postAuthPath]);
 
   const handlePhoneSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +71,8 @@ export default function LoginPage() {
     try {
       const success = await sendPhoneOtp(validation.e164, 'recaptcha-container');
       if (success) {
-        router.push('/verify');
+        const rawNext = searchParams?.get('next');
+        router.push(rawNext ? `/verify?next=${encodeURIComponent(nextPath)}` : '/verify');
       }
     } finally {
       setIsSubmitting(false);
@@ -80,7 +99,11 @@ export default function LoginPage() {
     }
   };
 
-  if (!loading && isAuthenticated && sessionStatus === 'authenticated') {
+  if (
+    !loading &&
+    isAuthenticated &&
+    (sessionStatus === 'authenticated' || sessionStatus === 'suspended')
+  ) {
     return (
       <div
         style={{
@@ -122,7 +145,7 @@ export default function LoginPage() {
             Session Active
           </h2>
           <p style={{ color: 'var(--color-muted)', fontSize: '13px', marginTop: '6px' }}>
-            Synchronizing workspace... Redirecting to Learner Dashboard.
+            Synchronizing workspace... Redirecting to your destination.
           </p>
         </Card>
       </div>
@@ -201,7 +224,7 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {/* Error Notification Banner */}
+        {/* Error / Suspended Notification Banner */}
         {displayError && (
           <div
             style={{
@@ -225,30 +248,55 @@ export default function LoginPage() {
               />
               <span>{displayError}</span>
             </div>
-            {user && sessionStatus === 'error' && (
-              <button
-                type="button"
-                onClick={handleRetrySession}
-                disabled={isSessionBusy}
-                style={{
-                  alignSelf: 'flex-start',
-                  backgroundColor: 'rgba(255, 92, 92, 0.25)',
-                  border: '1px solid rgba(255, 92, 92, 0.5)',
-                  color: '#ffffff',
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  padding: '5px 10px',
-                  borderRadius: 'var(--radius-sm)',
-                  cursor: isSessionBusy ? 'not-allowed' : 'pointer',
-                  opacity: isSessionBusy ? 0.6 : 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                }}
-              >
-                <RefreshCw size={12} />
-                <span>{isSessionBusy ? 'Retrying Connection...' : 'Retry Server Handshake'}</span>
-              </button>
+            {user && (sessionStatus === 'error' || isSuspended) && (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {sessionStatus === 'error' && !isSuspended && (
+                  <button
+                    type="button"
+                    onClick={handleRetrySession}
+                    disabled={isSessionBusy}
+                    style={{
+                      backgroundColor: 'rgba(255, 92, 92, 0.25)',
+                      border: '1px solid rgba(255, 92, 92, 0.5)',
+                      color: '#ffffff',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      padding: '5px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      cursor: isSessionBusy ? 'not-allowed' : 'pointer',
+                      opacity: isSessionBusy ? 0.6 : 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <RefreshCw size={12} />
+                    <span>
+                      {isSessionBusy ? 'Retrying Connection...' : 'Retry Server Handshake'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void signOut()}
+                  style={{
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    color: '#ffffff',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    padding: '5px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <LogOut size={12} />
+                  <span>Sign Out</span>
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -442,16 +490,39 @@ export default function LoginPage() {
           </div>
         )}
 
-        {/* Quick Link to Preview */}
+        {/* Public Return Link */}
         <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '16px' }}>
           <Link
-            href="/dashboard"
-            style={{ fontSize: '12px', color: 'var(--color-gold)', fontWeight: 600 }}
+            href="/courses"
+            style={{ fontSize: '12px', color: 'var(--color-muted)', fontWeight: 500 }}
           >
-            Direct Jump: Preview Learner Dashboard →
+            Browse Public Curriculum &rarr;
           </Link>
         </div>
       </Card>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'var(--color-navy)',
+            color: 'var(--color-muted)',
+          }}
+        >
+          Initializing authentication gateway...
+        </div>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

@@ -1,9 +1,11 @@
+import { BadRequestException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { EnrollmentsController } from './enrollments.controller';
 import { LearningCoursesController } from './learning-courses.controller';
-import { LessonsController } from './lessons.controller';
+import { LessonsController, submitLessonQuizBodySchema } from './lessons.controller';
 import { LearningService } from './learning.service';
 import { MediaController } from '../media/media.controller';
+import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { UserDocument } from '../database/schemas/user.schema';
 
 describe('Learning Controllers (Task T2.12)', () => {
@@ -143,18 +145,37 @@ describe('Learning Controllers (Task T2.12)', () => {
       );
     });
 
-    it('POST /lessons/:id/quiz/submit records quiz submission', async () => {
+    it('POST /lessons/:id/quiz/submit accepts answer submissions and delegates server-side grading', async () => {
       mockLearningService.submitLessonQuiz.mockResolvedValue({
+        score: 100,
+        passed: true,
         progress: { status: 'completed' },
       });
 
-      const res = await lessonsController.submitQuiz(mockUser, 'l-1', { score: 90 });
-      expect(res).toEqual({ data: { progress: { status: 'completed' } } });
+      const body = { answers: [{ questionId: 'q1', selectedOptionIds: ['opt_1'] }] };
+      const res = await lessonsController.submitQuiz(mockUser, 'l-1', body, 'Asia/Kolkata');
+      expect(res).toEqual({
+        data: { score: 100, passed: true, progress: { status: 'completed' } },
+      });
       expect(mockLearningService.submitLessonQuiz).toHaveBeenCalledWith(
         mockUser._id.toString(),
         'l-1',
-        90,
+        body,
+        'Asia/Kolkata',
       );
+    });
+
+    it('rejects fabricated client-provided score payloads at controller validation pipe', () => {
+      const pipe = new ZodValidationPipe(submitLessonQuizBodySchema);
+      expect(() => pipe.transform({ score: 100 }, { type: 'body', metatype: Object })).toThrow(
+        BadRequestException,
+      );
+      expect(() =>
+        pipe.transform(
+          { score: 100, answers: [{ questionId: 'q1', selectedOptionIds: ['opt_1'] }] },
+          { type: 'body', metatype: Object },
+        ),
+      ).toThrow(BadRequestException);
     });
   });
 });

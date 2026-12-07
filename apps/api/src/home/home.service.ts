@@ -23,33 +23,12 @@ import {
   User,
   UserDocument,
 } from '../database/schemas';
+import { getDateKeyInTimezone } from '../common/utils/timezone.util';
 import { LearningService } from '../learning/learning.service';
 import { PointsService } from '../points/points.service';
 import { StreakService } from '../points/streak.service';
 
-export function getDateKeyInTimezone(tz?: string): { dateKey: string; hour: number } {
-  try {
-    const timeZone = tz || 'Asia/Kolkata';
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: 'numeric',
-      hour12: false,
-    });
-    const parts = formatter.formatToParts(new Date());
-    const year = parts.find((p) => p.type === 'year')?.value;
-    const month = parts.find((p) => p.type === 'month')?.value;
-    const day = parts.find((p) => p.type === 'day')?.value;
-    const hour = parseInt(parts.find((p) => p.type === 'hour')?.value || '12', 10);
-    return { dateKey: `${year}-${month}-${day}`, hour };
-  } catch {
-    const now = new Date();
-    const dateKey = now.toISOString().slice(0, 10);
-    return { dateKey, hour: now.getUTCHours() };
-  }
-}
+export { getDateKeyInTimezone };
 
 export function getGreetingForHour(hour: number, name?: string): string {
   const displayName = name ? `, ${name}` : '';
@@ -457,12 +436,21 @@ export class HomeService {
     let continueLearning = null;
     if (continueData?.lesson) {
       const lessonObj = continueData.lesson as unknown as Record<string, unknown>;
+      const continueRecord = continueData as unknown as Record<string, unknown>;
+      const persistedCourseTitle =
+        (typeof continueRecord['courseTitle'] === 'string' && continueRecord['courseTitle']) ||
+        (typeof lessonObj['courseTitle'] === 'string' && lessonObj['courseTitle']) ||
+        undefined;
+      const persistedModuleTitle =
+        typeof lessonObj['moduleTitle'] === 'string' && lessonObj['moduleTitle']
+          ? lessonObj['moduleTitle']
+          : undefined;
       continueLearning = {
         courseId: continueData.courseId.toString(),
-        courseTitle: 'Foundations of High-Growth Venture Building',
+        courseTitle: persistedCourseTitle as string,
         lessonId: (lessonObj['id'] as string) || continueData.lesson._id?.toString(),
         lessonTitle: continueData.lesson.title,
-        moduleTitle: (lessonObj['moduleTitle'] as string) || 'Module 1: Problem-Solution Fit',
+        moduleTitle: persistedModuleTitle,
         percent: continueData.progress?.percent || 0,
         durationSec: continueData.lesson.durationSec,
         thumbnailUrl: lessonObj['thumbnailUrl'] as string | undefined,
@@ -479,7 +467,7 @@ export class HomeService {
         excerpt: spotlight.excerpt,
         coverUrl: spotlight.coverUrl,
         readTimeMin: spotlight.readTimeMin,
-        topicName: topic?.name || 'Venture Strategy',
+        topicName: topic?.name || undefined,
       };
     }
 
@@ -489,11 +477,10 @@ export class HomeService {
         id: userId,
         name,
         avatarUrl: user?.avatarUrl,
-        cohortLabel: 'COHORT IX · WEEK 4',
       },
       streak: {
-        currentStreakDays: user?.streak?.current || 26,
-        points: user?.pointsBalance !== undefined ? user.pointsBalance : 1420,
+        currentStreakDays: user?.streak?.current ?? 0,
+        points: user?.pointsBalance ?? 0,
       },
       quote,
       word,

@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
+import { isPlaceholderOrDevSecret, isProductionRuntime } from '../config/runtime-env';
 import {
   User,
   UserSchema,
@@ -54,17 +55,45 @@ import {
   PushCampaignSchema,
 } from './schemas';
 
+export function resolveMongoConnectionOptions(config: ConfigService) {
+  const isProd = isProductionRuntime(config);
+  const configuredUri = config.get<string>('MONGODB_URI')?.trim();
+  const configuredDbName = config.get<string>('MONGODB_DB_NAME')?.trim();
+
+  if (isProd) {
+    if (
+      !configuredUri ||
+      isPlaceholderOrDevSecret(configuredUri) ||
+      (!configuredUri.startsWith('mongodb://') && !configuredUri.startsWith('mongodb+srv://')) ||
+      /(^|\/)sofe_dev(\?|$)/i.test(configuredUri)
+    ) {
+      throw new Error(
+        'MONGODB_URI must be explicitly configured with a non-dev URI in production.',
+      );
+    }
+    if (
+      !configuredDbName ||
+      configuredDbName === 'sofe_dev' ||
+      isPlaceholderOrDevSecret(configuredDbName)
+    ) {
+      throw new Error('MONGODB_DB_NAME must be explicitly configured for production.');
+    }
+  }
+
+  return {
+    uri: configuredUri || 'mongodb://127.0.0.1:27017/sofe_dev',
+    dbName: configuredDbName || 'sofe_dev',
+    maxPoolSize: 20,
+    retryWrites: true,
+  };
+}
+
 @Global()
 @Module({
   imports: [
     MongooseModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        uri: config.get<string>('MONGODB_URI', 'mongodb://127.0.0.1:27017/sofe_dev'),
-        dbName: config.get<string>('MONGODB_DB_NAME', 'sofe_dev'),
-        maxPoolSize: 20,
-        retryWrites: true,
-      }),
+      useFactory: (config: ConfigService) => resolveMongoConnectionOptions(config),
     }),
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },

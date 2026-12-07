@@ -84,25 +84,19 @@ export function Footer() {
               href="/courses"
               style={{ fontSize: '14px', color: 'var(--color-muted)', transition: 'color 0.2s' }}
             >
-              Foundational Tracks
+              All Courses
             </Link>
             <Link
-              href="/courses/venture-finance"
+              href="/dashboard"
               style={{ fontSize: '14px', color: 'var(--color-muted)', transition: 'color 0.2s' }}
             >
-              Venture Economics
+              Learning Cockpit
             </Link>
             <Link
-              href="/courses/product-market-fit"
+              href="/search"
               style={{ fontSize: '14px', color: 'var(--color-muted)', transition: 'color 0.2s' }}
             >
-              Product & Distribution
-            </Link>
-            <Link
-              href="/courses/leadership"
-              style={{ fontSize: '14px', color: 'var(--color-muted)', transition: 'color 0.2s' }}
-            >
-              Founder Psychology
+              Curriculum Search
             </Link>
           </div>
 

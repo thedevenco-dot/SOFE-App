@@ -20,15 +20,25 @@ import {
   type ConfirmationResult,
 } from 'firebase/auth';
 import { auth, getGoogleAuthProvider } from './firebase';
-import { apiClient, ApiClientError, type BackendUser } from './api-client';
+import {
+  apiClient,
+  isApiClientError,
+  isSuspendedUser,
+  type BackendUser,
+  type SessionFlags,
+} from './api-client';
 
-export type BackendSessionStatus = 'idle' | 'initializing' | 'authenticated' | 'error';
+export type BackendSessionStatus =
+  'idle' | 'initializing' | 'authenticated' | 'suspended' | 'error';
 
 export interface AuthContextType {
   user: User | null;
   sofeUser: BackendUser | null;
+  isNewUser: boolean;
+  flags: SessionFlags | null;
   loading: boolean;
   isAuthenticated: boolean;
+  isSuspended: boolean;
   sessionStatus: BackendSessionStatus;
   error: string | null;
 
@@ -44,6 +54,8 @@ export interface AuthContextType {
   signInWithGoogle: () => Promise<void>;
 
   // Session Management
+  updateSofeUser: (nextUser: BackendUser) => void;
+  refreshProfile: () => Promise<BackendUser | null>;
   retrySession: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -53,6 +65,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [sofeUser, setSofeUser] = useState<BackendUser | null>(null);
+  const [isNewUser, setIsNewUser] = useState<boolean>(false);
+  const [flags, setFlags] = useState<SessionFlags | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [sessionStatus, setSessionStatus] = useState<BackendSessionStatus>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -65,8 +79,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isSigningInRef = useRef<boolean>(false);
   const isPhoneBusyRef = useRef<boolean>(false);
   const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
-  const sessionInProgressUidRef = useRef<string | null>(null);
+  const inFlightSessionRef = useRef<{ uid: string; promise: Promise<void> } | null>(null);
   const sessionCompletedUidRef = useRef<string | null>(null);
+
+  // Wire ApiClient token provider and auth event handlers
+  useEffect(() => {
+    apiClient.setTokenProvider(async (forceRefresh = false) => {
+      const currentUser = auth.currentUser;
+      if (!currentUser) return null;
+      return currentUser.getIdToken(forceRefresh);
+    });
+
+    apiClient.setEventHandlers({
+      onSuspended: (apiErr) => {
+        if (!isMountedRef.current) return;
+        setSessionStatus('suspended');
+        setSofeUser((prev) => (prev ? { ...prev, status: 'suspended' } : prev));
+        setError(apiErr.message || 'Your account has been suspended. Please contact support.');
+      },
+      onUnauthorized: () => {
+        // Leave Firebase auth listener as source of truth unless user has been revoked
+      },
+    });
+
+    return () => {
+      apiClient.setTokenProvider(null);
+      apiClient.setEventHandlers({});
+    };
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -83,66 +123,88 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /**
    * Synchronize the authenticated Firebase user with the SOFE NestJS backend
-   * via POST /api/v1/auth/session with Authorization: Bearer <Firebase ID token>
+   * via POST /api/v1/auth/session with Authorization: Bearer <Firebase ID token>.
+   * Deduplicates concurrent calls for the same Firebase UID.
    */
   const syncBackendSession = useCallback(async (firebaseUser: User): Promise<void> => {
-    if (sessionInProgressUidRef.current === firebaseUser.uid) {
-      return;
+    if (inFlightSessionRef.current?.uid === firebaseUser.uid) {
+      return inFlightSessionRef.current.promise;
     }
 
-    sessionInProgressUidRef.current = firebaseUser.uid;
     if (isMountedRef.current) {
       setSessionStatus('initializing');
       setLoading(true);
       setError(null);
     }
 
-    try {
-      const idToken = await firebaseUser.getIdToken();
-      const response = await apiClient.createSession(idToken);
+    const sessionPromise = (async () => {
+      try {
+        const idToken = await firebaseUser.getIdToken();
+        const response = await apiClient.createSession(idToken);
 
-      if (!isMountedRef.current) return;
+        if (!isMountedRef.current) return;
 
-      sessionCompletedUidRef.current = firebaseUser.uid;
-      setSofeUser(response.data.user);
-      setSessionStatus('authenticated');
-      setError(null);
-    } catch (err: unknown) {
-      if (!isMountedRef.current) return;
+        const { user: backendUser, isNewUser: newUserFlag, flags: sessionFlags } = response.data;
+        const suspended = isSuspendedUser(backendUser);
 
-      sessionCompletedUidRef.current = null;
-      setSofeUser(null);
-      setSessionStatus('error');
+        sessionCompletedUidRef.current = firebaseUser.uid;
+        setSofeUser(backendUser);
+        setIsNewUser(Boolean(newUserFlag));
+        setFlags(sessionFlags ?? { networkEnabled: false, certificatesEnabled: false });
 
-      console.error('[AuthContext] SOFE backend session handshake failed:', err);
-
-      let friendlyMessage = 'Unable to establish session with SOFE server. Please retry.';
-      if (
-        err instanceof ApiClientError ||
-        (err &&
-          typeof err === 'object' &&
-          ('isApiClientError' in err || (err as { name?: string }).name === 'ApiClientError'))
-      ) {
-        const apiErr = err as ApiClientError;
-        if (apiErr.statusCode === 0 || apiErr.code === 'NETWORK_ERROR') {
-          friendlyMessage =
-            'Cannot connect to the SOFE API server (http://localhost:4000). Please ensure the backend is running.';
-        } else if (apiErr.statusCode === 401) {
-          friendlyMessage = 'Authentication token verification failed. Please sign in again.';
-        } else if (apiErr.message) {
-          friendlyMessage = apiErr.message;
+        if (suspended) {
+          setSessionStatus('suspended');
+          setError('Your SOFE account is suspended. Please contact support for assistance.');
+        } else {
+          setSessionStatus('authenticated');
+          setError(null);
         }
-      } else if (err instanceof Error && err.message) {
-        friendlyMessage = err.message;
-      }
+      } catch (err: unknown) {
+        if (!isMountedRef.current) return;
 
-      setError(friendlyMessage);
-    } finally {
-      sessionInProgressUidRef.current = null;
-      if (isMountedRef.current) {
-        setLoading(false);
+        sessionCompletedUidRef.current = null;
+        setSofeUser(null);
+        setIsNewUser(false);
+        setFlags(null);
+
+        console.error('[AuthContext] SOFE backend session handshake failed:', err);
+
+        let friendlyMessage = 'Unable to establish session with SOFE server. Please retry.';
+        if (isApiClientError(err)) {
+          if (err.isSuspended) {
+            setSessionStatus('suspended');
+            setError(
+              err.message ||
+                'Your SOFE account is suspended. Please contact support for assistance.',
+            );
+            return;
+          }
+          if (err.isNetworkError) {
+            friendlyMessage =
+              'Cannot connect to the SOFE API server. Please ensure the backend service is running.';
+          } else if (err.statusCode === 401) {
+            friendlyMessage = 'Authentication token verification failed. Please sign in again.';
+          } else if (err.message) {
+            friendlyMessage = err.message;
+          }
+        } else if (err instanceof Error && err.message) {
+          friendlyMessage = err.message;
+        }
+
+        setSessionStatus('error');
+        setError(friendlyMessage);
+      } finally {
+        if (inFlightSessionRef.current?.uid === firebaseUser.uid) {
+          inFlightSessionRef.current = null;
+        }
+        if (isMountedRef.current) {
+          setLoading(false);
+        }
       }
-    }
+    })();
+
+    inFlightSessionRef.current = { uid: firebaseUser.uid, promise: sessionPromise };
+    return sessionPromise;
   }, []);
 
   // Firebase Auth State Listener
@@ -159,18 +221,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           if (!currentUser) {
             sessionCompletedUidRef.current = null;
-            sessionInProgressUidRef.current = null;
+            inFlightSessionRef.current = null;
+            apiClient.clearInFlightCache();
             setSofeUser(null);
+            setIsNewUser(false);
+            setFlags(null);
             setSessionStatus('idle');
             setError(null);
             setLoading(false);
             return;
           }
 
-          if (
-            sessionCompletedUidRef.current === currentUser.uid ||
-            sessionInProgressUidRef.current === currentUser.uid
-          ) {
+          if (inFlightSessionRef.current?.uid === currentUser.uid) {
+            await inFlightSessionRef.current.promise;
+            return;
+          }
+
+          if (sessionCompletedUidRef.current === currentUser.uid) {
             setLoading(false);
             return;
           }
@@ -182,6 +249,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           console.error('[AuthContext] onAuthStateChanged error:', authError);
           setUser(null);
           setSofeUser(null);
+          setIsNewUser(false);
+          setFlags(null);
           setSessionStatus('idle');
           setError('Authentication service error. Please try again.');
           setLoading(false);
@@ -192,6 +261,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (isMountedRef.current) {
         setUser(null);
         setSofeUser(null);
+        setIsNewUser(false);
+        setFlags(null);
         setSessionStatus('idle');
         setError('Unable to initialize authentication service.');
         setLoading(false);
@@ -216,7 +287,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setError(null);
 
       try {
-        // Destroy any active verifier on the container
         if (recaptchaVerifierRef.current) {
           try {
             recaptchaVerifierRef.current.clear();
@@ -411,29 +481,69 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [syncBackendSession]);
 
   /**
+   * Synchronize in-memory user profile after PATCH /me or profile refresh
+   */
+  const updateSofeUser = useCallback(
+    (nextUser: BackendUser): void => {
+      if (!isMountedRef.current) return;
+      setSofeUser(nextUser);
+      if (isSuspendedUser(nextUser)) {
+        setSessionStatus('suspended');
+      } else if (auth.currentUser || user) {
+        setSessionStatus('authenticated');
+      }
+    },
+    [user],
+  );
+
+  const refreshProfile = useCallback(async (): Promise<BackendUser | null> => {
+    const res = await apiClient.getMe();
+    if (!isMountedRef.current) return res.data;
+    setSofeUser(res.data);
+    if (isSuspendedUser(res.data)) {
+      setSessionStatus('suspended');
+    }
+    return res.data;
+  }, []);
+
+  /**
    * Manually retry backend session synchronization for the current Firebase user
    */
   const retrySession = useCallback(async (): Promise<void> => {
-    if (!user) {
+    const targetUser = user || auth.currentUser;
+    if (!targetUser) {
       setError('No authenticated session found to retry. Please sign in again.');
       return;
     }
-    await syncBackendSession(user);
+    sessionCompletedUidRef.current = null;
+    await syncBackendSession(targetUser);
   }, [user, syncBackendSession]);
 
   /**
-   * Complete Sign-Out from Firebase and reset all client state
+   * Complete Sign-Out: notify backend /auth/logout (best-effort), sign out of Firebase,
+   * and clear all in-memory user & API client state.
    */
   const signOut = useCallback(async (): Promise<void> => {
     try {
+      if (auth.currentUser) {
+        try {
+          await apiClient.logout();
+        } catch {
+          // Best-effort backend logout; always proceed with client sign-out
+        }
+      }
+
       sessionCompletedUidRef.current = null;
-      sessionInProgressUidRef.current = null;
+      inFlightSessionRef.current = null;
+      apiClient.clearInFlightCache();
       clearPhoneAuth();
       setError(null);
       await firebaseSignOut(auth);
       if (isMountedRef.current) {
         setUser(null);
         setSofeUser(null);
+        setIsNewUser(false);
+        setFlags(null);
         setSessionStatus('idle');
       }
     } catch (err) {
@@ -447,14 +557,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [clearPhoneAuth]);
 
-  const isAuthenticated = Boolean(user && sofeUser && sessionStatus === 'authenticated');
+  const isSuspended = sessionStatus === 'suspended' || isSuspendedUser(sofeUser);
+  const isAuthenticated = Boolean(
+    user && sofeUser && (sessionStatus === 'authenticated' || sessionStatus === 'suspended'),
+  );
 
   const value = useMemo<AuthContextType>(
     () => ({
       user,
       sofeUser,
+      isNewUser,
+      flags,
       loading,
       isAuthenticated,
+      isSuspended,
       sessionStatus,
       error,
       verificationPhone,
@@ -464,14 +580,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       resendPhoneOtp,
       clearPhoneAuth,
       signInWithGoogle,
+      updateSofeUser,
+      refreshProfile,
       retrySession,
       signOut,
     }),
     [
       user,
       sofeUser,
+      isNewUser,
+      flags,
       loading,
       isAuthenticated,
+      isSuspended,
       sessionStatus,
       error,
       verificationPhone,
@@ -481,6 +602,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       resendPhoneOtp,
       clearPhoneAuth,
       signInWithGoogle,
+      updateSofeUser,
+      refreshProfile,
       retrySession,
       signOut,
     ],

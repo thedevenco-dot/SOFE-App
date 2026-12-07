@@ -3,50 +3,43 @@
 import React from 'react';
 import Image from 'next/image';
 import { BookOpen, ChevronRight } from 'lucide-react';
-import { Book } from '../../data/mock-data';
 import { ApiBook } from '../../lib/api-client';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 
 export interface BookCardProps {
-  book: Book | ApiBook;
-  onSelect?: (book: Book | ApiBook) => void;
+  book: ApiBook;
+  onSelect?: (book: ApiBook) => void;
 }
 
 export function BookCard({ book, onSelect }: BookCardProps) {
   const title = book.title;
   const author = book.author;
-  const summary =
-    'summary' in book && book.summary
-      ? book.summary
-      : 'description' in book && book.description
-        ? book.description
-        : 'Essential strategic insights and frameworks for founders.';
+
+  let summaryPreview = 'Essential strategic insights and frameworks for founders.';
+  if (book.summaryJson?.coreHypothesis) {
+    summaryPreview = book.summaryJson.coreHypothesis;
+  } else if (typeof book.descriptionHtml === 'string' && book.descriptionHtml) {
+    summaryPreview = book.descriptionHtml
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
 
   let categoryName = 'Strategy';
-  if ('category' in book && book.category) {
-    categoryName = book.category;
-  } else if ('categoryId' in book && book.categoryId) {
-    if (typeof book.categoryId === 'object' && book.categoryId.name) {
-      categoryName = book.categoryId.name;
-    }
+  if (book.categoryId && typeof book.categoryId === 'object' && book.categoryId.name) {
+    categoryName = book.categoryId.name;
   }
 
-  let readTime = '20 min summary';
-  if ('readTime' in book && book.readTime) {
-    readTime = book.readTime;
-  } else if ('readTimeMin' in book && book.readTimeMin) {
-    readTime = `${book.readTimeMin} min read`;
-  }
+  const formatLabel = book.format === 'pdf' ? 'Full PDF Edition' : 'Executive Summary';
 
-  const pages = 'pages' in book ? book.pages : 'pageCount' in book ? book.pageCount : 250;
+  const secondaryMeta =
+    book.isFree === false && typeof book.priceInr === 'number' ? `₹${book.priceInr}` : 'Free';
 
   const coverUrl: string =
-    'coverUrl' in book && typeof book.coverUrl === 'string'
+    typeof book.coverUrl === 'string' && book.coverUrl
       ? book.coverUrl
-      : 'coverImageUrl' in book && typeof book.coverImageUrl === 'string'
-        ? book.coverImageUrl
-        : 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=600&q=80';
+      : 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=600&q=80';
 
   return (
     <Card
@@ -89,7 +82,7 @@ export function BookCard({ book, onSelect }: BookCardProps) {
             <Badge variant="gold" size="sm">
               {categoryName}
             </Badge>
-            <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>{pages} pages</span>
+            <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>{secondaryMeta}</span>
           </div>
 
           <h3
@@ -119,7 +112,7 @@ export function BookCard({ book, onSelect }: BookCardProps) {
             }}
           >
             <BookOpen size={12} />
-            {readTime}
+            {formatLabel}
           </span>
         </div>
       </div>
@@ -136,7 +129,7 @@ export function BookCard({ book, onSelect }: BookCardProps) {
           overflow: 'hidden',
         }}
       >
-        {summary}
+        {summaryPreview}
       </p>
 
       {/* Card Action Footer */}
@@ -151,6 +144,7 @@ export function BookCard({ book, onSelect }: BookCardProps) {
       >
         <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>Founder Library</span>
         <button
+          type="button"
           style={{
             display: 'flex',
             alignItems: 'center',

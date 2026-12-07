@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import { isPlaceholderOrDevSecret, isProductionRuntime } from '../../config/runtime-env';
 
 @Injectable()
 export class CryptoService {
@@ -8,10 +9,28 @@ export class CryptoService {
   private readonly jwtSecret: string;
 
   constructor(private readonly configService: ConfigService) {
-    const rawKey = this.configService.get<string>(
-      'FIELD_ENCRYPTION_KEY',
-      'MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=',
-    );
+    const isProd = isProductionRuntime(this.configService);
+    const configuredKey = this.configService.get<string>('FIELD_ENCRYPTION_KEY')?.trim();
+    const configuredJwtSecret = this.configService.get<string>('ADMIN_JWT_SECRET')?.trim();
+
+    if (isProd) {
+      if (!configuredKey || isPlaceholderOrDevSecret(configuredKey) || configuredKey.length < 32) {
+        throw new Error(
+          'FIELD_ENCRYPTION_KEY must be explicitly configured with a non-default secret (>= 32 chars) in production.',
+        );
+      }
+      if (
+        !configuredJwtSecret ||
+        isPlaceholderOrDevSecret(configuredJwtSecret) ||
+        configuredJwtSecret.length < 32
+      ) {
+        throw new Error(
+          'ADMIN_JWT_SECRET must be explicitly configured with a non-default secret (>= 32 chars) in production.',
+        );
+      }
+    }
+
+    const rawKey = configuredKey || 'MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=';
 
     // If valid base64 with 32 bytes, use it; otherwise sha256 hash to 32 bytes
     let keyBuf = Buffer.from(rawKey, 'base64');
@@ -20,10 +39,7 @@ export class CryptoService {
     }
     this.encryptionKey = keyBuf;
 
-    this.jwtSecret = this.configService.get<string>(
-      'ADMIN_JWT_SECRET',
-      'dev-admin-jwt-secret-key-32chars-min!',
-    );
+    this.jwtSecret = configuredJwtSecret || 'dev-admin-jwt-secret-key-32chars-min!';
   }
 
   /**

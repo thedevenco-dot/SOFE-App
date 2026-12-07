@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Search, X } from 'lucide-react';
-import { apiClient, ApiArticle, ApiClientError } from '../../lib/api-client';
+import { apiClient, ApiArticle, ApiTopic, ApiClientError } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
 import { Tabs, TabItem } from '../../components/ui/Tabs';
 import { Input } from '../../components/ui/Input';
@@ -18,6 +18,7 @@ const DEFAULT_TOPIC_TABS: TabItem[] = [
 ];
 
 export default function ArticlesPage() {
+  const [topicTabs, setTopicTabs] = useState<TabItem[]>(DEFAULT_TOPIC_TABS);
   const [activeTopic, setActiveTopic] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
@@ -28,6 +29,29 @@ export default function ArticlesPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Load real topics from GET /api/v1/topics?isTab=true
+  useEffect(() => {
+    let mounted = true;
+    apiClient
+      .getTopics(true)
+      .then((res) => {
+        if (!mounted || !Array.isArray(res.data) || res.data.length === 0) return;
+        setTopicTabs([
+          { id: 'all', label: 'All Playbooks' },
+          ...res.data.map((t: ApiTopic) => ({
+            id: t.slug || t.id,
+            label: t.name,
+          })),
+        ]);
+      })
+      .catch(() => {
+        // Retain fallback topic tabs if topics endpoint is unreachable
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const fetchArticles = useCallback(async () => {
     setLoading(true);
@@ -142,11 +166,7 @@ export default function ArticlesPage() {
           }}
         >
           {/* Topic Tabs */}
-          <Tabs
-            tabs={DEFAULT_TOPIC_TABS}
-            activeTab={activeTopic}
-            onChange={(id) => setActiveTopic(id)}
-          />
+          <Tabs tabs={topicTabs} activeTab={activeTopic} onChange={(id) => setActiveTopic(id)} />
 
           {/* Search Box */}
           <form

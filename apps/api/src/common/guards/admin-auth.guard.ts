@@ -3,8 +3,10 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -13,6 +15,7 @@ import { AdminUser, AdminUserDocument } from '../../database/schemas/admin-user.
 import { CryptoService } from '../crypto/crypto.service';
 import { ADMIN_PERMISSION_KEY } from '../decorators/admin-auth.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { isProductionRuntime } from '../../config/runtime-env';
 
 export interface AdminSessionPayload {
   adminId: string;
@@ -28,6 +31,7 @@ export class AdminAuthGuard implements CanActivate {
     @InjectModel(AdminUser.name)
     private readonly adminUserModel: Model<AdminUserDocument>,
     private readonly cryptoService: CryptoService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -56,7 +60,7 @@ export class AdminAuthGuard implements CanActivate {
     const payload = this.cryptoService.verifyToken<AdminSessionPayload>(token);
     if (payload && payload.adminId) {
       admin = await this.adminUserModel.findById(payload.adminId).exec();
-    } else if (process.env.NODE_ENV !== 'production' && token.startsWith('test-admin:')) {
+    } else if (!isProductionRuntime(this.configService) && token.startsWith('test-admin:')) {
       // Development / testing mock admin token: test-admin:<email-or-uid>
       const identifier = token.split(':')[1];
       admin = await this.adminUserModel

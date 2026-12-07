@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Types, Model } from 'mongoose';
 import { QuizService } from './quiz.service';
 import { QUIZ_KINDS, QUESTION_TYPES, QUIZ_STATUSES, POINTS_LEDGER_REASONS } from '@sofe/shared';
@@ -19,6 +19,7 @@ describe('QuizService (Task T3.4)', () => {
   };
   let mockPracticeAttemptModel: {
     create: jest.Mock;
+    findOne: jest.Mock;
   };
   let mockPracticeScheduleModel: {
     findOneAndUpdate: jest.Mock;
@@ -100,6 +101,7 @@ describe('QuizService (Task T3.4)', () => {
     };
     mockPracticeAttemptModel = {
       create: jest.fn(),
+      findOne: jest.fn().mockResolvedValue(null),
     };
     mockPracticeScheduleModel = {
       findOneAndUpdate: jest.fn().mockResolvedValue({}),
@@ -182,12 +184,17 @@ describe('QuizService (Task T3.4)', () => {
         completedAt: new Date(),
       });
 
-      const res = await service.submitQuiz(mockUserId, mockQuizId.toHexString(), {
-        answers: [
-          { questionId: 'q1', selectedOptionIds: ['opt_1a'] },
-          { questionId: 'q2', selectedOptionIds: ['opt_2a', 'opt_2b'] },
-        ],
-      });
+      const res = await service.submitQuiz(
+        mockUserId,
+        mockQuizId.toHexString(),
+        {
+          answers: [
+            { questionId: 'q1', selectedOptionIds: ['opt_1a'] },
+            { questionId: 'q2', selectedOptionIds: ['opt_2a', 'opt_2b'] },
+          ],
+        },
+        'Asia/Kolkata',
+      );
 
       expect(res.score).toBe(100);
       expect(res.passed).toBe(true);
@@ -200,16 +207,69 @@ describe('QuizService (Task T3.4)', () => {
       expect(res.questionsResult[0].explanation).toBe('Referrals reduce blended CAC.');
       expect(res.questionsResult[1].isCorrect).toBe(true);
 
-      // Points and streak activity awarded
+      // Points awarded with deterministic daily/quiz idempotencyKey and streak receives YYYY-MM-DD dateKey + tz
       expect(mockPointsService.awardPoints).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: mockUserId,
           amount: 50,
           reason: POINTS_LEDGER_REASONS.QUIZ,
-          idempotencyKey: `quiz_attempt:${attemptId.toString()}`,
+          idempotencyKey: expect.stringMatching(
+            new RegExp(
+              `^quiz_pass:${mockUserId}:${mockQuizId.toHexString()}:\\d{4}-\\d{2}-\\d{2}$`,
+            ),
+          ),
         }),
       );
-      expect(mockStreakService.recordActivity).toHaveBeenCalled();
+      expect(mockStreakService.recordActivity).toHaveBeenCalledWith(
+        mockUserId,
+        expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        'Asia/Kolkata',
+        1,
+        50,
+      );
+    });
+
+    it('does not award duplicate points when retaking an already-passed lesson quiz', async () => {
+      const lessonQuiz = {
+        ...sampleQuiz,
+        kind: QUIZ_KINDS.LESSON_QUIZ,
+      };
+      mockPracticeAttemptModel.findOne.mockResolvedValueOnce({
+        _id: new Types.ObjectId(),
+        passed: true,
+      });
+      const attemptId = new Types.ObjectId();
+      mockPracticeAttemptModel.create.mockResolvedValue({
+        _id: attemptId,
+        score: 100,
+        passed: true,
+        pointsAwarded: 0,
+        completedAt: new Date(),
+      });
+
+      const res = await service.evaluateAndPersistAttempt(
+        mockUserId,
+        lessonQuiz as unknown as QuizDocument,
+        {
+          answers: [
+            { questionId: 'q1', selectedOptionIds: ['opt_1a'] },
+            { questionId: 'q2', selectedOptionIds: ['opt_2a', 'opt_2b'] },
+          ],
+        },
+        'UTC',
+        { strictAnswers: true },
+      );
+
+      expect(res.passed).toBe(true);
+      expect(res.pointsAwarded).toBe(0);
+      expect(mockPointsService.awardPoints).not.toHaveBeenCalled();
+      expect(mockStreakService.recordActivity).toHaveBeenCalledWith(
+        mockUserId,
+        expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        'UTC',
+        1,
+        0,
+      );
     });
 
     it('fails passing check when score is below passingScorePercent', async () => {
@@ -237,6 +297,23 @@ describe('QuizService (Task T3.4)', () => {
 
       // Points should not be awarded for failed attempt
       expect(mockPointsService.awardPoints).not.toHaveBeenCalled();
+    });
+
+    it('blocks direct access/submission on lesson-bound quizzes to enforce course enrollment', async () => {
+      const lessonBoundQuiz = {
+        ...sampleQuiz,
+        kind: QUIZ_KINDS.LESSON_QUIZ,
+        lessonId: new Types.ObjectId(),
+      };
+      mockQuizModel.findOne.mockResolvedValue(lessonBoundQuiz);
+      mockQuizModel.findById.mockResolvedValue(lessonBoundQuiz);
+
+      await expect(service.getPublicQuiz(mockQuizId.toHexString())).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(
+        service.submitQuiz(mockUserId, mockQuizId.toHexString(), { answers: [] }),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

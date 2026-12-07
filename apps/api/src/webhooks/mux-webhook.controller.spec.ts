@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { UnauthorizedException } from '@nestjs/common';
+import { RawBodyRequest, UnauthorizedException } from '@nestjs/common';
+import type { Request } from 'express';
 import { MuxWebhookController } from './mux-webhook.controller';
 import { MuxService } from '../media/mux.service';
 import { WebhookEvent } from '../database/schemas/webhook-event.schema';
@@ -59,12 +60,73 @@ describe('MuxWebhookController', () => {
       },
     };
 
+    const makeRawRequest = (rawString: string): RawBodyRequest<Request> =>
+      ({ rawBody: Buffer.from(rawString, 'utf8') }) as RawBodyRequest<Request>;
+
+    it('should reject webhooks when rawBody is missing', async () => {
+      await expect(
+        controller.handleMuxWebhook(
+          validSignature,
+          sampleReadyEvent,
+          {} as RawBodyRequest<Request>,
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockMuxService.verifyWebhookSignature).not.toHaveBeenCalled();
+    });
+
+    it('should verify exact unparsed rawBody bytes rather than re-serialized JSON', async () => {
+      mockMuxService.verifyWebhookSignature.mockReturnValue(true);
+      mockWebhookEventModel.findOne.mockResolvedValue({
+        eventId: 'evt-mux-ready-999',
+        status: 'processed',
+      });
+      const rawPrettyPayload = '{\n  "type": "video.asset.ready",\n  "id": "evt-mux-ready-999"\n}';
+
+      await controller.handleMuxWebhook(
+        validSignature,
+        sampleReadyEvent,
+        makeRawRequest(rawPrettyPayload),
+      );
+
+      expect(mockMuxService.verifyWebhookSignature).toHaveBeenCalledWith(
+        Buffer.from(rawPrettyPayload, 'utf8'),
+        validSignature,
+      );
+    });
+
     it('should throw UnauthorizedException if webhook signature is invalid', async () => {
       mockMuxService.verifyWebhookSignature.mockReturnValue(false);
 
-      await expect(controller.handleMuxWebhook('invalid-sig', sampleReadyEvent)).rejects.toThrow(
-        UnauthorizedException,
+      await expect(
+        controller.handleMuxWebhook(
+          'invalid-sig',
+          sampleReadyEvent,
+          makeRawRequest(JSON.stringify(sampleReadyEvent)),
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('should return duplicate cleanly without side effects if concurrent save raises E11000', async () => {
+      mockMuxService.verifyWebhookSignature.mockReturnValue(true);
+      mockWebhookEventModel.findOne.mockResolvedValue(null);
+      (mockWebhookEventModel as unknown as jest.Mock).mockImplementationOnce(
+        (dto: Record<string, unknown>) => ({
+          ...dto,
+          save: jest
+            .fn()
+            .mockRejectedValue(Object.assign(new Error('duplicate key'), { code: 11000 })),
+        }),
       );
+
+      const result = await controller.handleMuxWebhook(
+        validSignature,
+        sampleReadyEvent,
+        makeRawRequest(JSON.stringify(sampleReadyEvent)),
+      );
+
+      expect(result).toEqual({ received: true, duplicate: true });
+      expect(mockLessonModel.updateMany).not.toHaveBeenCalled();
+      expect(mockVideoModel.updateMany).not.toHaveBeenCalled();
     });
 
     it('should handle duplicate events idempotently without re-executing updates', async () => {
@@ -74,7 +136,11 @@ describe('MuxWebhookController', () => {
         status: 'processed',
       });
 
-      const result = await controller.handleMuxWebhook(validSignature, sampleReadyEvent);
+      const result = await controller.handleMuxWebhook(
+        validSignature,
+        sampleReadyEvent,
+        makeRawRequest(JSON.stringify(sampleReadyEvent)),
+      );
       expect(result).toEqual({ received: true, duplicate: true });
       expect(mockLessonModel.updateMany).not.toHaveBeenCalled();
       expect(mockVideoModel.updateMany).not.toHaveBeenCalled();
@@ -84,7 +150,11 @@ describe('MuxWebhookController', () => {
       mockMuxService.verifyWebhookSignature.mockReturnValue(true);
       mockWebhookEventModel.findOne.mockResolvedValue(null);
 
-      const result = await controller.handleMuxWebhook(validSignature, sampleReadyEvent);
+      const result = await controller.handleMuxWebhook(
+        validSignature,
+        sampleReadyEvent,
+        makeRawRequest(JSON.stringify(sampleReadyEvent)),
+      );
       expect(result).toEqual({ received: true });
 
       expect(mockLessonModel.updateMany).toHaveBeenCalledWith(
@@ -122,7 +192,11 @@ describe('MuxWebhookController', () => {
         },
       };
 
-      const result = await controller.handleMuxWebhook(validSignature, errorEvent);
+      const result = await controller.handleMuxWebhook(
+        validSignature,
+        errorEvent,
+        makeRawRequest(JSON.stringify(errorEvent)),
+      );
       expect(result).toEqual({ received: true });
 
       expect(mockLessonModel.updateMany).toHaveBeenCalledWith(

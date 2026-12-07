@@ -4,8 +4,9 @@ import React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
-import { Menu, Search, Flame, Bell, User } from 'lucide-react';
+import { Menu, Search, Flame, User } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
+import { NotificationBell } from '../notifications/NotificationBell';
 
 export interface AppHeaderProps {
   onOpenMobileSidebar: () => void;
@@ -14,12 +15,15 @@ export interface AppHeaderProps {
 
 export function AppHeader({ onOpenMobileSidebar, onOpenSearch }: AppHeaderProps) {
   const pathname = usePathname();
-  const { user, isAuthenticated } = useAuth();
+  const { user, sofeUser, isAuthenticated } = useAuth();
 
   const getPageTitle = (): { title: string; subtitle?: string } => {
     if (pathname === '/')
       return { title: 'Founder Operating System', subtitle: 'School of Founder Education' };
+    if (pathname === '/onboarding') return { title: 'Onboarding', subtitle: 'Profile Setup' };
     if (pathname === '/dashboard') return { title: 'Dashboard', subtitle: 'Learner Workspace' };
+    if (pathname === '/notifications')
+      return { title: 'Notifications', subtitle: 'Inbox & Alerts' };
     if (pathname?.startsWith('/courses'))
       return { title: 'Disciplines & Courses', subtitle: 'Founder Curriculum' };
     if (pathname?.startsWith('/learn')) return { title: 'Classroom', subtitle: 'Active Lesson' };
@@ -32,6 +36,13 @@ export function AppHeader({ onOpenMobileSidebar, onOpenSearch }: AppHeaderProps)
     if (pathname === '/search') return { title: 'Search OS', subtitle: 'Knowledge Base' };
     return { title: 'SOFE OS' };
   };
+
+  const displayName = sofeUser?.name || user?.displayName || user?.email || user?.phoneNumber;
+  const avatarInitial = (displayName || 'F')[0].toUpperCase();
+  const streakCount =
+    isAuthenticated && typeof sofeUser?.streak?.current === 'number'
+      ? sofeUser.streak.current
+      : null;
 
   const { title, subtitle } = getPageTitle();
 
@@ -155,55 +166,30 @@ export function AppHeader({ onOpenMobileSidebar, onOpenSearch }: AppHeaderProps)
           </span>
         </button>
 
-        {/* Daily Streak Indicator */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            backgroundColor: 'rgba(255, 132, 41, 0.1)',
-            border: '1px solid rgba(255, 132, 41, 0.25)',
-            borderRadius: 'var(--radius-pill)',
-            padding: '4px 10px',
-            color: 'var(--color-orange)',
-            fontSize: '12px',
-            fontWeight: 700,
-          }}
-          title="Founder Learning Streak: 12 Consecutive Days"
-        >
-          <Flame size={14} />
-          <span>12d</span>
-        </div>
+        {/* Real Authenticated Streak Indicator (only shown when backed by API user) */}
+        {streakCount !== null && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              backgroundColor: 'rgba(255, 132, 41, 0.1)',
+              border: '1px solid rgba(255, 132, 41, 0.25)',
+              borderRadius: 'var(--radius-pill)',
+              padding: '4px 10px',
+              color: 'var(--color-orange)',
+              fontSize: '12px',
+              fontWeight: 700,
+            }}
+            title={`Founder Learning Streak: ${streakCount} ${streakCount === 1 ? 'Day' : 'Days'}`}
+          >
+            <Flame size={14} />
+            <span>{streakCount}d</span>
+          </div>
+        )}
 
         {/* Notifications Bell */}
-        <button
-          style={{
-            position: 'relative',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '36px',
-            height: '36px',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'var(--color-slate-raised)',
-            border: '1px solid var(--color-border)',
-            color: 'var(--color-cream)',
-          }}
-          title="Notifications"
-        >
-          <Bell size={16} />
-          <span
-            style={{
-              position: 'absolute',
-              top: '7px',
-              right: '7px',
-              width: '6px',
-              height: '6px',
-              borderRadius: '50%',
-              backgroundColor: 'var(--color-orange)',
-            }}
-          />
-        </button>
+        <NotificationBell />
 
         {/* User Avatar / Login */}
         {isAuthenticated ? (
@@ -221,9 +207,9 @@ export function AppHeader({ onOpenMobileSidebar, onOpenSearch }: AppHeaderProps)
               fontWeight: 700,
               fontSize: '14px',
             }}
-            title={user?.displayName || user?.email || 'Profile'}
+            title={displayName || 'Profile'}
           >
-            {(user?.displayName || user?.email || user?.phoneNumber || 'F')[0].toUpperCase()}
+            {avatarInitial}
           </Link>
         ) : (
           <Link

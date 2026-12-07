@@ -1,7 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Public } from '../common/decorators/public.decorator';
-import { HealthService, HealthStatus } from './health.service';
+import { HealthService, HealthStatus, ReadinessStatus } from './health.service';
 import { ApiSuccessEnvelope } from '@sofe/shared';
 
 @ApiTags('Health')
@@ -11,7 +11,7 @@ export class HealthController {
 
   @Public()
   @Get()
-  @ApiOperation({ summary: 'API service health check' })
+  @ApiOperation({ summary: 'API service liveness check' })
   @ApiResponse({
     status: 200,
     description: 'Service is operational',
@@ -31,5 +31,20 @@ export class HealthController {
   })
   check(): ApiSuccessEnvelope<HealthStatus> {
     return this.healthService.check();
+  }
+
+  @Public()
+  @Get('ready')
+  @ApiOperation({ summary: 'API service readiness check including database connectivity' })
+  @ApiResponse({
+    status: 200,
+    description: 'Service and database are ready',
+  })
+  @ApiResponse({
+    status: 503,
+    description: 'Service dependencies are not ready',
+  })
+  async checkReadiness(): Promise<ApiSuccessEnvelope<ReadinessStatus>> {
+    return this.healthService.checkReadiness();
   }
 }

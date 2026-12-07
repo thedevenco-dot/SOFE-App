@@ -4,13 +4,12 @@ import React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Clock, ArrowUpRight } from 'lucide-react';
-import { Article } from '../../data/mock-data';
 import { ApiArticle } from '../../lib/api-client';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 
 export interface ArticleCardProps {
-  article: Article | ApiArticle;
+  article: ApiArticle;
 }
 
 export function ArticleCard({ article }: ArticleCardProps) {
@@ -20,21 +19,16 @@ export function ArticleCard({ article }: ArticleCardProps) {
 
   // Topic / Category
   let categoryName = 'Strategy';
-  if ('category' in article && article.category) {
-    categoryName = article.category;
-  } else if ('primaryTopicId' in article && article.primaryTopicId) {
-    if (typeof article.primaryTopicId === 'object' && article.primaryTopicId.name) {
-      categoryName = article.primaryTopicId.name;
-    }
+  if (
+    article.primaryTopicId &&
+    typeof article.primaryTopicId === 'object' &&
+    article.primaryTopicId.name
+  ) {
+    categoryName = article.primaryTopicId.name;
   }
 
   // Read time
-  let readTime = '8 min read';
-  if ('readTime' in article && article.readTime) {
-    readTime = article.readTime;
-  } else if ('readTimeMin' in article && article.readTimeMin) {
-    readTime = `${article.readTimeMin} min read`;
-  }
+  const readTime = article.readTimeMin ? `${article.readTimeMin} min read` : '8 min read';
 
   // Author
   let authorName = 'SOFE Fellow';
@@ -42,16 +36,10 @@ export function ArticleCard({ article }: ArticleCardProps) {
   let authorAvatar =
     'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=150&q=80';
 
-  if ('author' in article && article.author) {
-    authorName = article.author.name;
-    authorAvatar = article.author.avatar || authorAvatar;
-    authorRole = article.author.role || authorRole;
-  } else if ('authorId' in article && article.authorId) {
-    if (typeof article.authorId === 'object' && article.authorId.name) {
-      authorName = article.authorId.name;
-      authorAvatar = article.authorId.avatarUrl || authorAvatar;
-      authorRole = article.authorId.title || authorRole;
-    }
+  if (article.authorId && typeof article.authorId === 'object' && article.authorId.name) {
+    authorName = article.authorId.name;
+    authorAvatar = article.authorId.avatarUrl || authorAvatar;
+    authorRole = article.authorId.title || authorRole;
   }
 
   return (
