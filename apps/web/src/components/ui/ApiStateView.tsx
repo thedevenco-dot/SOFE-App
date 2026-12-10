@@ -103,7 +103,7 @@ export function ApiStateView({
           }}
         >
           {message ||
-            'Unable to reach the SOFE API on http://localhost:4000/api/v1. Ensure the NestJS server is active via "pnpm dev:api".'}
+            'Unable to connect to the SOFE learning service right now. If the backend is waking up from idle, please wait a few seconds and retry.'}
         </p>
         {retry && (
           <Button variant="primary" onClick={retry} style={{ marginTop: '8px' }}>

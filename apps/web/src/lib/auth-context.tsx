@@ -181,7 +181,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
           if (err.isNetworkError) {
             friendlyMessage =
-              'Cannot connect to the SOFE API server. Please ensure the backend service is running.';
+              'Cannot reach the SOFE authentication server right now. If the backend is waking up from idle, please wait a moment and click Retry.';
           } else if (err.statusCode === 401) {
             friendlyMessage = 'Authentication token verification failed. Please sign in again.';
           } else if (err.message) {

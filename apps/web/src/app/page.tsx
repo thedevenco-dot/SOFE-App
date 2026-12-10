@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import Image from 'next/image';
 import {
   ArrowRight,
@@ -25,8 +26,11 @@ import { MarketingFooter } from '../components/marketing/MarketingFooter';
 import { ActionModal } from '../components/marketing/ActionModal';
 import { WhatsAppIcon } from '../components/ui/WhatsAppIcon';
 import { SITE_CONFIG, INTERNSHIP_FORM_URL, FOUNDER_CIRCLE_URL } from '../config/site-config';
+import { useAuth } from '../lib/auth-context';
 
 export default function MarketingLandingPage() {
+  const { isAuthenticated, isSuspended, sofeUser } = useAuth();
+
   // Modal state for configurable external CTAs
   const [modalType, setModalType] = useState<'internship' | 'founder-circle' | null>(null);
 
@@ -35,6 +39,32 @@ export default function MarketingLandingPage() {
 
   // FAQ accordion state
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+
+  const learnerDestination = isAuthenticated
+    ? !isSuspended && sofeUser && !sofeUser.onboardingCompletedAt
+      ? '/onboarding'
+      : '/dashboard'
+    : '/login?next=%2Fdashboard';
+
+  const getEcosystemCta = (tabId: string): { label: string; href: string } => {
+    switch (tabId) {
+      case 'home':
+        return { label: 'Open Learner OS', href: learnerDestination };
+      case 'learn':
+        return { label: 'Explore Courses', href: '/courses' };
+      case 'practise':
+        return { label: 'Open Quizzes', href: '/quizzes' };
+      case 'startup-world':
+        return { label: 'Read Articles', href: '/articles' };
+      case 'profile':
+        return {
+          label: isAuthenticated ? 'Open Profile' : 'Open App',
+          href: isAuthenticated ? '/profile' : '/login?next=%2Fprofile',
+        };
+      default:
+        return { label: 'Explore Courses', href: '/courses' };
+    }
+  };
 
   const toggleFaq = (idx: number) => {
     setOpenFaq(openFaq === idx ? null : idx);
@@ -310,7 +340,7 @@ export default function MarketingLandingPage() {
             </p>
           </div>
 
-          {/* Dual Primary Conversion CTAs */}
+          {/* Dual Primary Platform CTAs */}
           <div
             style={{
               display: 'flex',
@@ -321,16 +351,11 @@ export default function MarketingLandingPage() {
               marginTop: '8px',
             }}
           >
-            <a
-              href={INTERNSHIP_FORM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Apply for Internship (opens in a new tab)"
-            >
+            <Link href={learnerDestination}>
               <Button
                 variant="primary"
                 size="lg"
-                iconRight={<ArrowUpRight size={18} />}
+                iconRight={<ArrowRight size={18} />}
                 style={{
                   backgroundColor: 'var(--color-orange)',
                   color: '#fff',
@@ -340,20 +365,15 @@ export default function MarketingLandingPage() {
                   transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
               >
-                Apply for Internship
+                Start Learning
               </Button>
-            </a>
+            </Link>
 
-            <a
-              href={FOUNDER_CIRCLE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Join SOFE Founder Circle on WhatsApp (opens in a new tab)"
-            >
+            <Link href="/courses">
               <Button
                 variant="secondary"
                 size="lg"
-                iconLeft={<WhatsAppIcon size={18} color="#25D366" />}
+                iconLeft={<BookOpen size={18} color="var(--color-orange)" />}
                 style={{
                   backgroundColor: 'var(--color-slate-card)',
                   borderColor: 'var(--color-border-raised)',
@@ -362,12 +382,12 @@ export default function MarketingLandingPage() {
                   transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
               >
-                Join Founder Circle
+                Explore Courses
               </Button>
-            </a>
+            </Link>
           </div>
 
-          {/* Micro-Indicator & Learner Link */}
+          {/* Micro-Indicator & Cohort Links */}
           <div
             style={{
               display: 'flex',
@@ -391,6 +411,34 @@ export default function MarketingLandingPage() {
               <Check size={14} style={{ color: 'var(--color-success)' }} /> Practitioner-Led
               Curriculum
             </span>
+            <a
+              href={INTERNSHIP_FORM_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                color: 'var(--color-orange)',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+            >
+              Apply for Internship <ArrowUpRight size={13} />
+            </a>
+            <a
+              href={FOUNDER_CIRCLE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                color: 'var(--color-gold)',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+            >
+              Join Founder Circle <ArrowUpRight size={13} />
+            </a>
           </div>
 
           {/* Asymmetric Editorial Photo Collage */}
@@ -1138,6 +1186,20 @@ export default function MarketingLandingPage() {
                     <div
                       style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', paddingTop: '12px' }}
                     >
+                      <Link href={getEcosystemCta(current.id).href}>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          iconRight={<ArrowRight size={14} />}
+                          style={{
+                            backgroundColor: 'var(--color-orange)',
+                            color: '#fff',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {getEcosystemCta(current.id).label}
+                        </Button>
+                      </Link>
                       <a
                         href={INTERNSHIP_FORM_URL}
                         target="_blank"
@@ -1145,14 +1207,9 @@ export default function MarketingLandingPage() {
                         aria-label="Apply for Internship (opens in a new tab)"
                       >
                         <Button
-                          variant="primary"
+                          variant="secondary"
                           size="sm"
                           iconRight={<ArrowUpRight size={14} />}
-                          style={{
-                            backgroundColor: 'var(--color-orange)',
-                            color: '#fff',
-                            fontWeight: 600,
-                          }}
                         >
                           Apply for Internship
                         </Button>
@@ -1164,9 +1221,10 @@ export default function MarketingLandingPage() {
                         aria-label="Join SOFE Founder Circle on WhatsApp (opens in a new tab)"
                       >
                         <Button
-                          variant="secondary"
+                          variant="ghost"
                           size="sm"
                           iconLeft={<WhatsAppIcon size={14} color="#25D366" />}
+                          style={{ border: '1px solid var(--color-border)' }}
                         >
                           Join Founder Circle
                         </Button>
@@ -2516,16 +2574,11 @@ export default function MarketingLandingPage() {
               marginTop: '12px',
             }}
           >
-            <a
-              href={INTERNSHIP_FORM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Start Your Application (opens in a new tab)"
-            >
+            <Link href={learnerDestination}>
               <Button
                 variant="primary"
                 size="lg"
-                iconRight={<ArrowUpRight size={18} />}
+                iconRight={<ArrowRight size={18} />}
                 style={{
                   backgroundColor: 'var(--color-orange)',
                   color: '#fff',
@@ -2535,20 +2588,15 @@ export default function MarketingLandingPage() {
                   transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
               >
-                Start Your Application
+                {isAuthenticated ? 'Open Dashboard' : 'Get Started'}
               </Button>
-            </a>
+            </Link>
 
-            <a
-              href={FOUNDER_CIRCLE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Become part of the SOFE Founder Circle on WhatsApp (opens in a new tab)"
-            >
+            <Link href="/courses">
               <Button
                 variant="secondary"
                 size="lg"
-                iconLeft={<WhatsAppIcon size={18} color="#25D366" />}
+                iconLeft={<BookOpen size={18} color="var(--color-orange)" />}
                 style={{
                   backgroundColor: 'var(--color-slate-card)',
                   borderColor: 'var(--color-border-raised)',
@@ -2557,8 +2605,52 @@ export default function MarketingLandingPage() {
                   transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
               >
-                Become Part of the Circle
+                Explore Courses
               </Button>
+            </Link>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '20px',
+              fontSize: '13px',
+              marginTop: '4px',
+            }}
+          >
+            <a
+              href={INTERNSHIP_FORM_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Start Your Application (opens in a new tab)"
+              style={{
+                color: 'var(--color-orange)',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+            >
+              Apply for Internship <ArrowUpRight size={14} />
+            </a>
+            <a
+              href={FOUNDER_CIRCLE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Become part of the SOFE Founder Circle on WhatsApp (opens in a new tab)"
+              style={{
+                color: 'var(--color-gold)',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
+              <WhatsAppIcon size={14} color="#25D366" />
+              <span>Join Founder Circle</span>
             </a>
           </div>
 

@@ -38,12 +38,12 @@ export function MarketingFooter() {
     {
       title: 'The Ecosystem',
       links: [
-        { label: 'Curriculum Cockpit', href: '#ecosystem' },
-        { label: 'Learn (Masterclasses & Books)', href: '#ecosystem' },
-        { label: 'Practise (Quizzes & Challenges)', href: '#ecosystem' },
-        { label: 'Startup World (Insights)', href: '#ecosystem' },
-        { label: 'Network (Founder Directory)', href: '#ecosystem' },
-        { label: 'Profile & Achievements', href: '#ecosystem' },
+        { label: 'Curriculum Cockpit', href: '/dashboard' },
+        { label: 'Learn (Courses)', href: '/courses' },
+        { label: 'Library (Books)', href: '/books' },
+        { label: 'Practise (Quizzes)', href: '/quizzes' },
+        { label: 'Startup World (Articles)', href: '/articles' },
+        { label: 'Profile & Achievements', href: '/profile' },
       ],
     },
     {
@@ -399,6 +399,12 @@ export function MarketingFooter() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexWrap: 'wrap' }}>
+              <Link href="/login" style={{ color: 'var(--color-muted-dim)' }}>
+                Log In
+              </Link>
+              <Link href="/courses" style={{ color: 'var(--color-muted-dim)' }}>
+                Courses
+              </Link>
               <Link href="/privacy" style={{ color: 'var(--color-muted-dim)' }}>
                 Privacy Policy
               </Link>
