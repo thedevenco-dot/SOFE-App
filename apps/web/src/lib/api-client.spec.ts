@@ -1,4 +1,4 @@
-import { ApiClient, ApiClientError } from './api-client';
+import { ApiClient, ApiClientError, resolveApiBaseUrl } from './api-client';
 import { ERROR_CODES } from '@sofe/shared';
 
 describe('ApiClient', () => {
@@ -697,6 +697,196 @@ describe('ApiClient', () => {
         isSuspended: true,
       });
       expect(onSuspended).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('resolveApiBaseUrl & ApiClient environment validation', () => {
+    const envRecord = process.env as Record<string, string | undefined>;
+    let originalNodeEnv: string | undefined;
+    let originalNextPublicApiUrl: string | undefined;
+
+    beforeEach(() => {
+      originalNodeEnv = envRecord.NODE_ENV;
+      originalNextPublicApiUrl = envRecord.NEXT_PUBLIC_API_URL;
+    });
+
+    afterEach(() => {
+      if (originalNodeEnv === undefined) {
+        delete envRecord.NODE_ENV;
+      } else {
+        envRecord.NODE_ENV = originalNodeEnv;
+      }
+
+      if (originalNextPublicApiUrl === undefined) {
+        delete envRecord.NEXT_PUBLIC_API_URL;
+      } else {
+        envRecord.NEXT_PUBLIC_API_URL = originalNextPublicApiUrl;
+      }
+    });
+
+    describe('production mode (NODE_ENV=production)', () => {
+      beforeEach(() => {
+        envRecord.NODE_ENV = 'production';
+      });
+
+      it('rejects missing, empty, and whitespace-only API URL configuration', () => {
+        delete envRecord.NEXT_PUBLIC_API_URL;
+        expect(() => resolveApiBaseUrl()).toThrow(/NEXT_PUBLIC_API_URL/);
+        expect(() => new ApiClient()).toThrow(/NEXT_PUBLIC_API_URL/);
+
+        envRecord.NEXT_PUBLIC_API_URL = '';
+        expect(() => resolveApiBaseUrl()).toThrow(/NEXT_PUBLIC_API_URL/);
+
+        envRecord.NEXT_PUBLIC_API_URL = '   \t\n  ';
+        expect(() => resolveApiBaseUrl()).toThrow(/NEXT_PUBLIC_API_URL/);
+      });
+
+      it.each([
+        ['malformed URL', 'not-a-valid-url'],
+        ['non-HTTP(S) protocol', 'ftp://api.sofe.edu/api/v1'],
+        ['HTTP URL', 'http://sofe-q3ie.onrender.com/api/v1'],
+        ['HTTP localhost', 'http://localhost:4000/api/v1'],
+        ['HTTPS localhost', 'https://localhost/api/v1'],
+        ['HTTPS localhost with port', 'https://localhost:4000/api/v1'],
+        ['HTTPS localhost with trailing dot', 'https://localhost./api/v1'],
+        ['localhost subdomain', 'https://api.localhost/api/v1'],
+        ['nested localhost subdomain', 'https://staging.api.localhost/api/v1'],
+        ['IPv4 loopback 127.0.0.1', 'https://127.0.0.1/api/v1'],
+        ['IPv4 loopback 127.0.1.1', 'https://127.0.1.1:4000/api/v1'],
+        ['IPv4 shorthand loopback 127.1', 'https://127.1/api/v1'],
+        ['IPv4 octal loopback', 'https://0177.0.0.1/api/v1'],
+        ['IPv4 hex loopback', 'https://0x7f000001/api/v1'],
+        ['IPv6 loopback [::1]', 'https://[::1]/api/v1'],
+        ['IPv6 expanded loopback', 'https://[0:0:0:0:0:0:0:1]/api/v1'],
+        ['IPv4-mapped IPv6 loopback', 'https://[::ffff:127.0.0.1]/api/v1'],
+        ['unspecified IPv4 0.0.0.0', 'https://0.0.0.0/api/v1'],
+        ['unspecified IPv6 [::]', 'https://[::]/api/v1'],
+        ['unspecified IPv4-mapped IPv6', 'https://[::ffff:0.0.0.0]/api/v1'],
+        ['embedded username and password', 'https://user:secret@api.sofe.edu/api/v1'],
+        ['embedded username only', 'https://user@api.sofe.edu/api/v1'],
+        ['missing /api/v1 path', 'https://sofe-q3ie.onrender.com'],
+        ['root slash only', 'https://sofe-q3ie.onrender.com/'],
+        ['partial /api path', 'https://sofe-q3ie.onrender.com/api'],
+        ['wrong /v1 path', 'https://sofe-q3ie.onrender.com/v1'],
+        ['wrong /api/v2 path', 'https://sofe-q3ie.onrender.com/api/v2'],
+        ['extra path segment', 'https://sofe-q3ie.onrender.com/api/v1/auth'],
+        ['duplicate /api/v1 prefix', 'https://sofe-q3ie.onrender.com/api/v1/api/v1'],
+        ['duplicate /api prefix', 'https://sofe-q3ie.onrender.com/api/api/v1'],
+        ['query parameters', 'https://sofe-q3ie.onrender.com/api/v1?debug=1'],
+        ['trailing question mark', 'https://sofe-q3ie.onrender.com/api/v1?'],
+        ['URL fragment', 'https://sofe-q3ie.onrender.com/api/v1#section'],
+        ['trailing hash', 'https://sofe-q3ie.onrender.com/api/v1#'],
+      ])('rejects %s', (_label, invalidUrl) => {
+        envRecord.NEXT_PUBLIC_API_URL = invalidUrl;
+        expect(() => resolveApiBaseUrl()).toThrow(/NEXT_PUBLIC_API_URL/);
+        expect(() => new ApiClient()).toThrow(/NEXT_PUBLIC_API_URL/);
+      });
+
+      it('does not leak embedded credentials in thrown error messages', () => {
+        envRecord.NEXT_PUBLIC_API_URL = 'https://secretUser:topSecretPass99@api.sofe.edu/api/v1';
+        let caughtMessage = '';
+        try {
+          resolveApiBaseUrl();
+        } catch (err) {
+          caughtMessage = err instanceof Error ? err.message : String(err);
+        }
+        expect(caughtMessage).toMatch(/NEXT_PUBLIC_API_URL/);
+        expect(caughtMessage).not.toContain('secretUser');
+        expect(caughtMessage).not.toContain('topSecretPass99');
+      });
+
+      it.each([
+        [
+          'Render HTTPS API URL',
+          'https://sofe-q3ie.onrender.com/api/v1',
+          'https://sofe-q3ie.onrender.com/api/v1',
+        ],
+        [
+          'Synthetic CI API URL',
+          'https://api-ci.sofe.test/api/v1',
+          'https://api-ci.sofe.test/api/v1',
+        ],
+        ['Custom HTTPS API domain', 'https://api.sofe.edu/api/v1', 'https://api.sofe.edu/api/v1'],
+        [
+          'Single trailing slash normalization',
+          'https://sofe-q3ie.onrender.com/api/v1/',
+          'https://sofe-q3ie.onrender.com/api/v1',
+        ],
+        [
+          'Multiple trailing slashes & whitespace normalization',
+          '  https://api.sofe.edu/api/v1///  ',
+          'https://api.sofe.edu/api/v1',
+        ],
+      ])('accepts %s', (_label, configuredUrl, expectedBaseUrl) => {
+        envRecord.NEXT_PUBLIC_API_URL = configuredUrl;
+        expect(resolveApiBaseUrl()).toBe(expectedBaseUrl);
+      });
+
+      it('sends auth/session requests to the configured HTTPS API URL in production', async () => {
+        envRecord.NEXT_PUBLIC_API_URL = 'https://sofe-q3ie.onrender.com/api/v1/';
+        const fetchMock = jest.fn().mockResolvedValue(
+          mockJsonResponse(200, {
+            data: {
+              user: { firebaseUid: 'uid-1', name: 'Founder' },
+              isNewUser: false,
+              flags: { networkEnabled: false, certificatesEnabled: false },
+            },
+          }),
+        );
+        global.fetch = fetchMock as unknown as typeof fetch;
+
+        const client = new ApiClient();
+        await client.createSession('firebase-id-token');
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0][0]).toBe(
+          'https://sofe-q3ie.onrender.com/api/v1/auth/session',
+        );
+      });
+    });
+
+    describe('development and test mode (NODE_ENV!=production)', () => {
+      it.each(['development', 'test'])('falls back to localhost when unset in %s', (nodeEnv) => {
+        envRecord.NODE_ENV = nodeEnv;
+        delete envRecord.NEXT_PUBLIC_API_URL;
+        expect(resolveApiBaseUrl()).toBe('http://localhost:4000/api/v1');
+      });
+
+      it('supports explicit localhost HTTP URL and valid HTTPS URL overrides', () => {
+        envRecord.NODE_ENV = 'development';
+        envRecord.NEXT_PUBLIC_API_URL = 'http://localhost:4000/api/v1/';
+        expect(resolveApiBaseUrl()).toBe('http://localhost:4000/api/v1');
+
+        expect(resolveApiBaseUrl('https://staging-api.sofe.test/api/v1/')).toBe(
+          'https://staging-api.sofe.test/api/v1',
+        );
+      });
+
+      it('validates explicitly supplied non-empty URLs even outside production', () => {
+        envRecord.NODE_ENV = 'development';
+        expect(() => resolveApiBaseUrl('not-a-url')).toThrow(/NEXT_PUBLIC_API_URL/);
+        expect(() => resolveApiBaseUrl('ftp://localhost:4000/api/v1')).toThrow(
+          /NEXT_PUBLIC_API_URL/,
+        );
+      });
+
+      it('preserves string and config-object ApiClient constructors', async () => {
+        envRecord.NODE_ENV = 'test';
+        const fetchMock = jest
+          .fn()
+          .mockResolvedValue(
+            mockJsonResponse(200, { data: [], meta: { nextCursor: null, total: 0 } }),
+          );
+        global.fetch = fetchMock as unknown as typeof fetch;
+
+        const stringClient = new ApiClient('http://localhost:4000/api/v1/');
+        await stringClient.getCourses();
+        expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:4000/api/v1/courses');
+
+        const objectClient = new ApiClient({ baseUrl: 'https://dev-api.sofe.test/api/v1/' });
+        await objectClient.getCourses();
+        expect(fetchMock.mock.calls[1][0]).toBe('https://dev-api.sofe.test/api/v1/courses');
+      });
     });
   });
 });

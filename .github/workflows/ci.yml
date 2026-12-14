@@ -153,6 +153,7 @@ jobs:
       - name: Build packages and applications
         run: pnpm build
         env:
+          NEXT_PUBLIC_API_URL: https://api-ci.sofe.test/api/v1
           NEXT_PUBLIC_FIREBASE_API_KEY: fake-api-key-for-ci-only
           NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: sofe-ci-test.firebaseapp.com
           NEXT_PUBLIC_FIREBASE_PROJECT_ID: sofe-ci-test

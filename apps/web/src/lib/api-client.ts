@@ -698,6 +698,118 @@ export interface ApiClientConfig {
 }
 
 const DEFAULT_API_URL = 'http://localhost:4000/api/v1';
+const REQUIRED_API_BASE_PATH = '/api/v1';
+
+function isDisallowedProductionHost(hostname: string): boolean {
+  const normalized = hostname.replace(/\.+$/, '').toLowerCase();
+
+  if (
+    normalized === 'localhost' ||
+    normalized.endsWith('.localhost') ||
+    normalized === 'localhost.localdomain'
+  ) {
+    return true;
+  }
+
+  // IPv4 loopback (127.0.0.0/8) and unspecified (0.0.0.0/8) after WHATWG URL normalization
+  if (normalized.startsWith('127.') || normalized.startsWith('0.')) {
+    return true;
+  }
+
+  // IPv6 loopback (::1), unspecified (::), and IPv4-mapped loopback/unspecified forms
+  if (
+    normalized === '[::1]' ||
+    normalized === '[::]' ||
+    normalized === '[::ffff:0:0]' ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(normalized)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Resolves and validates the SOFE backend API base URL.
+ *
+ * Uses literal `process.env.NEXT_PUBLIC_API_URL` and `process.env.NODE_ENV`
+ * accesses so Next.js statically inlines them during `next build`.
+ * Production builds fail fast on missing, local, insecure, or malformed config
+ * instead of falling back to localhost.
+ */
+export function resolveApiBaseUrl(explicitBaseUrl?: string): string {
+  const rawEnvUrl = process.env.NEXT_PUBLIC_API_URL;
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  const rawCandidate = explicitBaseUrl !== undefined ? explicitBaseUrl : rawEnvUrl;
+  const candidate = typeof rawCandidate === 'string' ? rawCandidate.trim() : '';
+
+  if (!candidate) {
+    if (isProduction) {
+      throw new Error(
+        '[ApiClient] Missing required NEXT_PUBLIC_API_URL for production build. Configure NEXT_PUBLIC_API_URL to an HTTPS backend URL ending with /api/v1.',
+      );
+    }
+    return DEFAULT_API_URL;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error(
+      '[ApiClient] Invalid NEXT_PUBLIC_API_URL: must be a valid URL (for example https://api.example.com/api/v1).',
+    );
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      '[ApiClient] Invalid NEXT_PUBLIC_API_URL protocol: only http:// and https:// are supported.',
+    );
+  }
+
+  if (!isProduction) {
+    return candidate.replace(/\/+$/, '');
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error(
+      '[ApiClient] Invalid NEXT_PUBLIC_API_URL: embedded credentials are not allowed in production.',
+    );
+  }
+
+  if (parsed.search || parsed.hash || candidate.includes('?') || candidate.includes('#')) {
+    throw new Error(
+      '[ApiClient] Invalid NEXT_PUBLIC_API_URL: query parameters and URL fragments are not allowed in production.',
+    );
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error(
+      '[ApiClient] Invalid NEXT_PUBLIC_API_URL: production builds require an https:// URL.',
+    );
+  }
+
+  if (isDisallowedProductionHost(parsed.hostname)) {
+    throw new Error(
+      '[ApiClient] Invalid NEXT_PUBLIC_API_URL: localhost, loopback, and unspecified addresses are not allowed in production.',
+    );
+  }
+
+  const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+  if (normalizedPath !== REQUIRED_API_BASE_PATH) {
+    if (normalizedPath.includes(`${REQUIRED_API_BASE_PATH}${REQUIRED_API_BASE_PATH}`)) {
+      throw new Error(
+        '[ApiClient] Invalid NEXT_PUBLIC_API_URL: duplicate /api/v1 prefix detected. Provide the base URL ending once with /api/v1.',
+      );
+    }
+    throw new Error(
+      '[ApiClient] Invalid NEXT_PUBLIC_API_URL: production API URL path must be /api/v1.',
+    );
+  }
+
+  return `${parsed.origin}${REQUIRED_API_BASE_PATH}`;
+}
 
 export class ApiClient {
   private readonly baseUrl: string;
@@ -708,10 +820,7 @@ export class ApiClient {
 
   constructor(config?: string | ApiClientConfig) {
     const resolvedBaseUrl = typeof config === 'string' ? config : config?.baseUrl;
-    this.baseUrl = (resolvedBaseUrl || process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_URL).replace(
-      /\/$/,
-      '',
-    );
+    this.baseUrl = resolveApiBaseUrl(resolvedBaseUrl);
 
     if (typeof config === 'object' && config !== null) {
       this.tokenProvider = config.tokenProvider || null;
